@@ -1,0 +1,84 @@
+<form>
+    <field>
+        <id>configbuilder.servers</id>
+        <label>Instance</label>
+        <type>dropdown</type>
+        <help>Choose an AmneziaWG instance to create a new peer for. All AmneziaWG 3.1 obfuscation parameters will be automatically included.</help>
+    </field>
+    <field>
+        <id>configbuilder.endpoint</id>
+        <label>Endpoint</label>
+        <type>text</type>
+        <help>Specify how to reach the instance, usually the public address and port of this firewall (e.g. my.endpoint.local:1234).</help>
+    </field>
+    <field>
+        <id>configbuilder.name</id>
+        <label>Name</label>
+        <type>text</type>
+        <help>Set the name for this peer.</help>
+    </field>
+    <field>
+        <id>configbuilder.pubkey</id>
+        <label>Public key</label>
+        <type>text</type>
+        <help>Public key of this peer.</help>
+    </field>
+    <field>
+        <id>configbuilder.store_privkey</id>
+        <label>Store private key on this firewall</label>
+        <type>checkbox</type>
+        <help>Store the generated private key with this peer so its configuration can be shown again later.</help>
+    </field>
+    <field>
+        <id>configbuilder.privkey</id>
+        <label>Private key</label>
+        <type>text</type>
+        <help>Private key of this peer. It is only used for the configuration below.</help>
+    </field>
+    <field>
+        <id>configbuilder.address</id>
+        <label>Address</label>
+        <type>text</type>
+        <help>Tunnel IP address assigned to this client (e.g. 10.0.0.2/32 or 10.0.0.2). Netmask (/32 for IPv4, /128 for IPv6) will be appended automatically if omitted.</help>
+    </field>
+    <field>
+        <id>configbuilder.psk</id>
+        <label>Pre-shared key</label>
+        <type>text</type>
+        <help>Optional shared secret (PSK) for this peer.</help>
+    </field>
+    <field>
+        <id>configbuilder.tunneladdress</id>
+        <label>Allowed IPs</label>
+        <type>text</type>
+        <help>List of networks allowed to pass through the tunnel adapter. Use CIDR notation like 10.0.0.0/24.</help>
+    </field>
+    <field>
+        <id>configbuilder.keepalive</id>
+        <label>Keepalive interval</label>
+        <type>text</type>
+        <help>Set persistent keepalive interval in seconds or an AmneziaWG 3.1 range (e.g. 15-30).</help>
+    </field>
+    <field>
+        <id>configbuilder.peer_dns</id>
+        <label>DNS Servers</label>
+        <type>text</type>
+        <help>Comma-separated list of DNS servers to use on the peer.</help>
+    </field>
+    <field>
+        <id>configbuilder.output</id>
+        <label>Config</label>
+        <type>textbox</type>
+    </field>
+    <field>
+        <id>configbuilder.qrcode</id>
+        <label>QR code</label>
+        <type>info</type>
+    </field>
+    <field>
+        <id>configbuilder.actions</id>
+        <type>buttons</type>
+        <parent>configbuilder</parent>
+        <cancel>true</cancel>
+    </field>
+</form>

@@ -1,0 +1,82 @@
+name: CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - '3.*'
+      - 'v*'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with amneziawg-go submodule
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: amneziawg-go/go.mod
+          cache-dependency-path: amneziawg-go/go.sum
+
+      - name: Install PHP CLI for syntax linting
+        run: sudo apt-get update && sudo apt-get install -y php-cli
+
+      - name: Install Python test & packaging dependencies
+        run: pip install jinja2 zstandard
+
+      - name: Lint all plugin PHP files
+        run: |
+          find plugins/net/amneziawg/src -type f \( -name '*.php' -o -name '*.inc' \) -print0 | xargs -0 -n1 php -l
+
+      - name: Run Python unit & contract test suite
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Cross-compile amneziawg-go for FreeBSD amd64 & arm64
+        run: |
+          mkdir -p work/release
+          cd amneziawg-go
+          GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../work/release/amneziawg-go-freebsd-amd64 .
+          GOOS=freebsd GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../work/release/amneziawg-go-freebsd-arm64 .
+
+      - name: Prepare release artifacts and checksums
+        run: |
+          cp work/pkg/os-amneziawg-*.pkg work/release/
+          cp work/pkg/os-amneziawg-*.txz work/release/
+          cd work/release
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: os-amneziawg-release-artifacts
+          path: work/release/*
+
+      - name: Create GitHub Release on Tag Push
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" work/release/* --clobber
+          else
+            gh release create "${TAG}" work/release/* \
+              --title "os-amneziawg ${TAG}" \
+              --generate-notes
+          fi

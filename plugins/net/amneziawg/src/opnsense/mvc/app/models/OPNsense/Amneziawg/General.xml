@@ -1,0 +1,11 @@
+<model>
+    <mount>//OPNsense/amneziawg/general</mount>
+    <description>AmneziaWG 3.1 configuration</description>
+    <version>1.0.0</version>
+    <items>
+        <enabled type="BooleanField">
+            <Default>0</Default>
+            <Required>Y</Required>
+        </enabled>
+    </items>
+</model>

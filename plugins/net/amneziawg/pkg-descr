@@ -1,0 +1,10 @@
+AmneziaWG 3.1 is a contemporary censorship-resistant evolution of the
+WireGuard protocol. Built on top of WireGuard's Noise_IK cryptographic
+foundation, AmneziaWG 3.1 provides comprehensive protection against
+Deep Packet Inspection (DPI) and AI-based behavioral flow analysis
+through ChaCha20 Header Protection, Custom Protocol Signatures (CPS I1-I5),
+Junk packet trains, dynamic header ranges (H1-H4), packet prefix paddings
+(S1-S4), content padding additions, random trailers, custom timings, and
+active-probing cookie suppression.
+
+WWW: https://docs.amnezia.org/documentation/amnezia-wg/

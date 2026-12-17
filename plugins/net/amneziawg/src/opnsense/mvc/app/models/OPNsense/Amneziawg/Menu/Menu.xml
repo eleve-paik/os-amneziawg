@@ -1,0 +1,11 @@
+<menu>
+    <VPN>
+        <AmneziaWG cssClass="fa fa-shield fa-fw">
+            <Instances order="10" url="/ui/amneziawg/general#instances"/>
+            <Peers order="20" url="/ui/amneziawg/general#peers"/>
+            <PeerGenerator order="30" VisibleName="Peer generator" url="/ui/amneziawg/general#configbuilder"/>
+            <Status order="40" url="/ui/amneziawg/diagnostics/"/>
+            <LogFile order="50" VisibleName="Log File" url="/ui/diagnostics/log/core/amneziawg"/>
+        </AmneziaWG>
+    </VPN>
+</menu>

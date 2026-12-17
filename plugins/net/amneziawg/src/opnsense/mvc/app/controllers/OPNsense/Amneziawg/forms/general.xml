@@ -1,0 +1,8 @@
+<form>
+    <field>
+        <id>general.enabled</id>
+        <label>Enable AmneziaWG</label>
+        <type>checkbox</type>
+        <help>This will activate AmneziaWG 3.1 and start all enabled instances.</help>
+    </field>
+</form>

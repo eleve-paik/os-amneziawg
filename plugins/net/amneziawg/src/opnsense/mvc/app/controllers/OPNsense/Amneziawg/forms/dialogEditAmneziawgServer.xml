@@ -1,0 +1,402 @@
+<form>
+    <field>
+        <type>header</type>
+        <label>Instance</label>
+    </field>
+    <field>
+        <id>server.enabled</id>
+        <label>Enabled</label>
+        <type>checkbox</type>
+        <help>This will enable or disable the instance.</help>
+        <grid_view>
+            <width>6em</width>
+            <type>boolean</type>
+            <formatter>rowtoggle</formatter>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.name</id>
+        <label>Name</label>
+        <type>text</type>
+        <help>Set the name for this instance.</help>
+    </field>
+    <field>
+        <id>server.instance</id>
+        <label>Instance</label>
+        <type>info</type>
+        <help>This is the instance number to give the AmneziaWG device a unique name (awgX).</help>
+        <grid_view>
+            <column-id>interface</column-id>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.pubkey</id>
+        <label>Public key</label>
+        <type>text</type>
+        <help>Public key of this instance. You can specify your own one, or generate one with the gear button.</help>
+        <grid_view>
+            <visible>false</visible>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.privkey</id>
+        <label>Private key</label>
+        <type>text</type>
+        <help>Private key of this instance. You can specify your own one, or generate one with the gear button. Please keep this key safe.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.port</id>
+        <label>Listen port</label>
+        <type>text</type>
+        <help>Optionally set a fixed port for this instance to listen on. For censorship bypass, a port below 9999 (e.g. 585 or 1234) is recommended.</help>
+    </field>
+    <field>
+        <id>server.mtu</id>
+        <label>MTU</label>
+        <type>text</type>
+        <advanced>true</advanced>
+        <help>Set a specific device MTU for this instance. Recommended value for AmneziaWG 3.1 is 1280 (or 1376) to prevent packet fragmentation when padding is used.</help>
+        <grid_view>
+            <visible>false</visible>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.tunneladdress</id>
+        <label>Tunnel address</label>
+        <style>tokenize</style>
+        <type>select_multiple</type>
+        <allownew>true</allownew>
+        <help>List of addresses to configure on the device. Please use CIDR notation like 10.0.0.1/24.</help>
+    </field>
+    <field>
+        <id>server.carp_depend_on</id>
+        <label>Depend on (CARP)</label>
+        <type>dropdown</type>
+        <help>The CARP VHID to depend on. When this virtual address is not in master state, then the instance will be shutdown.</help>
+        <grid_view>
+            <visible>false</visible>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.peers</id>
+        <label>Peers</label>
+        <type>select_multiple</type>
+        <help>List of peers for this instance.</help>
+    </field>
+    <field>
+        <id>server.disableroutes</id>
+        <label>Disable routes</label>
+        <type>checkbox</type>
+        <help>This will prevent installing routes. Usually you only enable this to do own routing decisions via a local gateway and gateway rules.</help>
+        <grid_view>
+            <visible>false</visible>
+            <type>boolean</type>
+            <formatter>boolean</formatter>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.gateway</id>
+        <label>Gateway</label>
+        <type>text</type>
+        <advanced>true</advanced>
+        <help>Set the gateway IP here when using "Disable routes" feature. You also have to add this as a system gateway.</help>
+        <grid_view>
+            <visible>false</visible>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.debug</id>
+        <label>Debug Log</label>
+        <type>checkbox</type>
+        <help>Enable the debug flag on this instance for enhanced error logging.</help>
+        <grid_view>
+            <visible>false</visible>
+            <type>boolean</type>
+            <formatter>boolean</formatter>
+        </grid_view>
+    </field>
+    <field>
+        <type>header</type>
+        <label>AmneziaWG Obfuscation (Junk &amp; Headers)</label>
+        <collapse>false</collapse>
+    </field>
+    <field>
+        <id>server.jc</id>
+        <label>Junk packet count (Jc)</label>
+        <type>text</type>
+        <help>Number of random junk packets sent before every handshake (0-128, recommended 4-12). Click the magic button to auto-generate all AmneziaWG 3.1 parameters.</help>
+        <grid_view>
+            <visible>false</visible>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.jmin</id>
+        <label>Junk packet min size (Jmin)</label>
+        <type>text</type>
+        <help>Minimum size in bytes of generated junk packets (recommended 8, must be strictly less than Jmax).</help>
+        <grid_view>
+            <visible>false</visible>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.jmax</id>
+        <label>Junk packet max size (Jmax)</label>
+        <type>text</type>
+        <help>Maximum size in bytes of generated junk packets (recommended 80, must be greater than Jmin and not exceed MTU).</help>
+        <grid_view>
+            <visible>false</visible>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.s1</id>
+        <label>Init packet padding (S1)</label>
+        <type>text</type>
+        <help>Random prefix length in bytes for Handshake Initiation packets (must be at least 12 when Header Protection is enabled; set S1=S2=S3=S4 when Random Trailers is enabled).</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.s2</id>
+        <label>Response packet padding (S2)</label>
+        <type>text</type>
+        <help>Random prefix length in bytes for Handshake Response packets (must be at least 12 when Header Protection is enabled).</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.s3</id>
+        <label>Cookie packet padding (S3)</label>
+        <type>text</type>
+        <help>Random prefix length in bytes for Handshake Cookie Reply packets (must be at least 12 when Header Protection is enabled).</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.s4</id>
+        <label>Transport packet padding (S4)</label>
+        <type>text</type>
+        <help>Random prefix length in bytes for Transport Data packets (must be at least 12 when Header Protection is enabled).</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.h1</id>
+        <label>Init header range (H1)</label>
+        <type>text</type>
+        <help>Message type identifier for Handshake Initiation. Official AmneziaWG 3.1 best practice: keep at 1 when Header Protection Key is enabled; otherwise specify non-overlapping uint32 value or range.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.h2</id>
+        <label>Response header range (H2)</label>
+        <type>text</type>
+        <help>Message type identifier for Handshake Response. Official AmneziaWG 3.1 best practice: keep at 2 when Header Protection Key is enabled; otherwise specify non-overlapping uint32 value or range.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.h3</id>
+        <label>Cookie header range (H3)</label>
+        <type>text</type>
+        <help>Message type identifier for Handshake Cookie Reply. Official AmneziaWG 3.1 best practice: keep at 3 when Header Protection Key is enabled; otherwise specify non-overlapping uint32 value or range.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.h4</id>
+        <label>Transport header range (H4)</label>
+        <type>text</type>
+        <help>Message type identifier for Transport Data. Official AmneziaWG 3.1 best practice: keep at 4 when Header Protection Key is enabled; otherwise specify non-overlapping uint32 value or range.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <type>header</type>
+        <label>AmneziaWG 3.1 Anti-AI &amp; Header Protection</label>
+        <collapse>true</collapse>
+    </field>
+    <field>
+        <id>server.header_protection_key</id>
+        <label>Header Protection Key</label>
+        <type>text</type>
+        <help>32-byte ChaCha20 key (Base64) used to obfuscate unencrypted WireGuard header metadata. Requires S1, S2, S3, S4 to be at least 12 bytes.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.content_padding_addition</id>
+        <label>Content Padding Addition</label>
+        <type>text</type>
+        <help>Random padding addition range (uint16 or lo-hi, e.g. 16-96) appended to transport payloads to defeat 16-byte alignment analysis.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.random_trailers</id>
+        <label>Random Trailers</label>
+        <type>checkbox</type>
+        <help>Append random-length trailers to handshake and transport packets within the dynamic UDP window. Recommended to set S1=S2=S3=S4 when enabled.</help>
+        <grid_view>
+            <visible>false</visible>
+            <type>boolean</type>
+            <formatter>boolean</formatter>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.disable_cookies</id>
+        <label>Disable Cookie Reply</label>
+        <type>checkbox</type>
+        <help>Suppress outgoing Handshake Cookie Reply messages to protect the instance from active censor probing.</help>
+        <grid_view>
+            <visible>false</visible>
+            <type>boolean</type>
+            <formatter>boolean</formatter>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.rekey_after_time</id>
+        <label>Rekey After Time</label>
+        <type>text</type>
+        <advanced>true</advanced>
+        <help>Interval or range in seconds before initiating a re-handshake (default 120, e.g. 100-140).</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.rekey_timeout</id>
+        <label>Rekey Timeout</label>
+        <type>text</type>
+        <advanced>true</advanced>
+        <help>Timeout or range in seconds before retrying a handshake (default 5, e.g. 4-7).</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.reject_after_time</id>
+        <label>Reject After Time</label>
+        <type>text</type>
+        <advanced>true</advanced>
+        <help>Interval or range in seconds after which session keys expire (default 180, e.g. 170-210). Must exceed KeepaliveTimeout + RekeyTimeout.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.keepalive_timeout</id>
+        <label>Keepalive Timeout</label>
+        <type>text</type>
+        <advanced>true</advanced>
+        <help>Interval or range in seconds before sending passive keepalive (default 10, e.g. 9-14).</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.max_handshake_attempts</id>
+        <label>Max Handshake Attempts</label>
+        <type>text</type>
+        <advanced>true</advanced>
+        <help>Maximum number or range of handshake retries before giving up (default 18, e.g. 15-20).</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <type>header</type>
+        <label>AmneziaWG Protocol Signatures (CPS I1-I5)</label>
+        <collapse>false</collapse>
+    </field>
+    <field>
+        <id>server.i1</id>
+        <label>Signature Packet I1</label>
+        <type>text</type>
+        <help>Primary Custom Protocol Signature (CPS) packet sent before handshake (e.g. QUIC Initial handshake signature). Auto-generated by clicking the magic button on Jc.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.i2</id>
+        <label>Signature Packet I2</label>
+        <type>text</type>
+        <help>Optional 2nd CPS packet sent before handshake. Supported tags: &lt;b 0x...&gt;, &lt;t&gt;, &lt;r N&gt;, &lt;rc N&gt;, &lt;rd N&gt;.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.i3</id>
+        <label>Signature Packet I3</label>
+        <type>text</type>
+        <help>Optional 3rd CPS packet sent before handshake. Supported tags: &lt;b 0x...&gt;, &lt;t&gt;, &lt;r N&gt;, &lt;rc N&gt;, &lt;rd N&gt;.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.i4</id>
+        <label>Signature Packet I4</label>
+        <type>text</type>
+        <help>Optional 4th CPS packet sent before handshake. Supported tags: &lt;b 0x...&gt;, &lt;t&gt;, &lt;r N&gt;, &lt;rc N&gt;, &lt;rd N&gt;.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.i5</id>
+        <label>Signature Packet I5</label>
+        <type>text</type>
+        <help>Optional 5th CPS packet sent before handshake. Supported tags: &lt;b 0x...&gt;, &lt;t&gt;, &lt;r N&gt;, &lt;rc N&gt;, &lt;rd N&gt;.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <type>header</type>
+        <label>Peer generator</label>
+        <collapse>true</collapse>
+    </field>
+    <field>
+        <id>server.endpoint</id>
+        <label>Endpoint</label>
+        <type>text</type>
+        <help>The endpoint that the instance will be reachable at, only used by the Peer generator.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.peer_dns</id>
+        <label>DNS Servers</label>
+        <type>text</type>
+        <help>The DNS Servers to use when peers connect, only used by the Peer generator.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+    <field>
+        <id>server.allowed_ips</id>
+        <label>Allowed IPs</label>
+        <type>text</type>
+        <help>The Allowed IPs to use when peers connect, only used by the Peer generator.</help>
+        <grid_view>
+            <ignore>true</ignore>
+        </grid_view>
+    </field>
+</form>

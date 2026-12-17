@@ -1,0 +1,4 @@
+if [ -x /usr/local/opnsense/scripts/amneziawg/awg-service-control.php ]; then
+    echo "Stopping running AmneziaWG instances..."
+    /usr/local/opnsense/scripts/amneziawg/awg-service-control.php -a stop
+fi

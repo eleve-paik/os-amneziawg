@@ -1,0 +1,191 @@
+<model>
+    <mount>//OPNsense/amneziawg/server</mount>
+    <description>AmneziaWG 3.1 instance configuration</description>
+    <version>1.0.0</version>
+    <items>
+        <servers>
+            <server type=".\ServerField">
+                <enabled type="BooleanField">
+                    <Default>1</Default>
+                    <Required>Y</Required>
+                </enabled>
+                <name type="TextField">
+                    <Required>Y</Required>
+                    <Mask>/^([0-9a-zA-Z._\-]){1,64}$/u</Mask>
+                    <ValidationMessage>Should be a string between 1 and 64 characters. Allowed characters are alphanumeric characters, dash and underscores.</ValidationMessage>
+                </name>
+                <instance type="AutoNumberField">
+                    <Required>Y</Required>
+                    <MinimumValue>0</MinimumValue>
+                </instance>
+                <pubkey type="Base64Field"/>
+                <privkey type="Base64Field">
+                    <Required>Y</Required>
+                    <ValidationMessage>A private key is required.</ValidationMessage>
+                </privkey>
+                <port type="PortField"/>
+                <mtu type="IntegerField">
+                    <MinimumValue>576</MinimumValue>
+                    <MaximumValue>9300</MaximumValue>
+                    <ValidationMessage>Please specify a value between 576 and 9300.</ValidationMessage>
+                </mtu>
+                <tunneladdress type="NetworkField">
+                    <NetMaskRequired>Y</NetMaskRequired>
+                    <AsList>Y</AsList>
+                </tunneladdress>
+                <disableroutes type="BooleanField">
+                    <Default>0</Default>
+                    <Required>Y</Required>
+                    <Constraints>
+                        <check001>
+                            <ValidationMessage>You have to enable Disable Routes option.</ValidationMessage>
+                            <type>DependConstraint</type>
+                            <addFields>
+                                <field1>gateway</field1>
+                            </addFields>
+                        </check001>
+                    </Constraints>
+                </disableroutes>
+                <gateway type="NetworkField"/>
+                <carp_depend_on type="VirtualIPField">
+                    <type>carp</type>
+                    <key>mvc</key>
+                </carp_depend_on>
+                <peers type="ModelRelationField">
+                    <Model>
+                        <template>
+                            <source>OPNsense.Amneziawg.Client</source>
+                            <items>clients.client</items>
+                            <display>name</display>
+                        </template>
+                    </Model>
+                    <Multiple>Y</Multiple>
+                    <ValidationMessage>Choose a peer.</ValidationMessage>
+                </peers>
+                <debug type="BooleanField">
+                    <Default>0</Default>
+                    <Required>Y</Required>
+                </debug>
+                <!-- AmneziaWG Junk Packet & Prefix Padding Parameters -->
+                <jc type="IntegerField">
+                    <MinimumValue>0</MinimumValue>
+                    <MaximumValue>128</MaximumValue>
+                    <ValidationMessage>Jc must be between 0 and 128 (recommended 4-12).</ValidationMessage>
+                </jc>
+                <jmin type="IntegerField">
+                    <MinimumValue>0</MinimumValue>
+                    <MaximumValue>65535</MaximumValue>
+                    <ValidationMessage>Jmin must be between 0 and 65535.</ValidationMessage>
+                </jmin>
+                <jmax type="IntegerField">
+                    <MinimumValue>0</MinimumValue>
+                    <MaximumValue>65535</MaximumValue>
+                    <ValidationMessage>Jmax must be between 0 and 65535.</ValidationMessage>
+                </jmax>
+                <s1 type="IntegerField">
+                    <MinimumValue>0</MinimumValue>
+                    <MaximumValue>65535</MaximumValue>
+                    <ValidationMessage>S1 must be between 0 and 65535 (at least 12 when Header Protection is enabled).</ValidationMessage>
+                </s1>
+                <s2 type="IntegerField">
+                    <MinimumValue>0</MinimumValue>
+                    <MaximumValue>65535</MaximumValue>
+                    <ValidationMessage>S2 must be between 0 and 65535 (at least 12 when Header Protection is enabled).</ValidationMessage>
+                </s2>
+                <s3 type="IntegerField">
+                    <MinimumValue>0</MinimumValue>
+                    <MaximumValue>65535</MaximumValue>
+                    <ValidationMessage>S3 must be between 0 and 65535 (at least 12 when Header Protection is enabled).</ValidationMessage>
+                </s3>
+                <s4 type="IntegerField">
+                    <MinimumValue>0</MinimumValue>
+                    <MaximumValue>65535</MaximumValue>
+                    <ValidationMessage>S4 must be between 0 and 65535 (at least 12 when Header Protection is enabled).</ValidationMessage>
+                </s4>
+                <!-- AmneziaWG Dynamic Message Header Ranges (uint32 or lo-hi) -->
+                <h1 type="TextField">
+                    <Mask>/^([0-9]{1,10}(-[0-9]{1,10})?)$/u</Mask>
+                    <ValidationMessage>Specify a valid uint32 value or range (e.g. 100000-200000).</ValidationMessage>
+                </h1>
+                <h2 type="TextField">
+                    <Mask>/^([0-9]{1,10}(-[0-9]{1,10})?)$/u</Mask>
+                    <ValidationMessage>Specify a valid uint32 value or range (e.g. 300000-400000).</ValidationMessage>
+                </h2>
+                <h3 type="TextField">
+                    <Mask>/^([0-9]{1,10}(-[0-9]{1,10})?)$/u</Mask>
+                    <ValidationMessage>Specify a valid uint32 value or range (e.g. 500000-600000).</ValidationMessage>
+                </h3>
+                <h4 type="TextField">
+                    <Mask>/^([0-9]{1,10}(-[0-9]{1,10})?)$/u</Mask>
+                    <ValidationMessage>Specify a valid uint32 value or range (e.g. 700000-800000).</ValidationMessage>
+                </h4>
+                <!-- AmneziaWG Custom Protocol Signature (CPS I1-I5) Packets -->
+                <i1 type="TextField">
+                    <AllowNewlines>N</AllowNewlines>
+                </i1>
+                <i2 type="TextField">
+                    <AllowNewlines>N</AllowNewlines>
+                </i2>
+                <i3 type="TextField">
+                    <AllowNewlines>N</AllowNewlines>
+                </i3>
+                <i4 type="TextField">
+                    <AllowNewlines>N</AllowNewlines>
+                </i4>
+                <i5 type="TextField">
+                    <AllowNewlines>N</AllowNewlines>
+                </i5>
+                <!-- AmneziaWG 3.1 Anti-AI & Header Protection Parameters -->
+                <header_protection_key type="Base64Field"/>
+                <content_padding_addition type="TextField">
+                    <Mask>/^([0-9]{1,5}(-[0-9]{1,5})?)$/u</Mask>
+                    <ValidationMessage>Specify a uint16 value or range (e.g. 16-96).</ValidationMessage>
+                </content_padding_addition>
+                <rekey_after_time type="TextField">
+                    <Mask>/^([0-9]{1,5}(-[0-9]{1,5})?)$/u</Mask>
+                    <ValidationMessage>Specify a uint16 value or range in seconds (e.g. 100-140).</ValidationMessage>
+                </rekey_after_time>
+                <rekey_timeout type="TextField">
+                    <Mask>/^([0-9]{1,5}(-[0-9]{1,5})?)$/u</Mask>
+                    <ValidationMessage>Specify a uint16 value or range in seconds (e.g. 4-7).</ValidationMessage>
+                </rekey_timeout>
+                <reject_after_time type="TextField">
+                    <Mask>/^([0-9]{1,5}(-[0-9]{1,5})?)$/u</Mask>
+                    <ValidationMessage>Specify a uint16 value or range in seconds (e.g. 170-210).</ValidationMessage>
+                </reject_after_time>
+                <keepalive_timeout type="TextField">
+                    <Mask>/^([0-9]{1,5}(-[0-9]{1,5})?)$/u</Mask>
+                    <ValidationMessage>Specify a uint16 value or range in seconds (e.g. 9-14).</ValidationMessage>
+                </keepalive_timeout>
+                <max_handshake_attempts type="TextField">
+                    <Mask>/^([0-9]{1,5}(-[0-9]{1,5})?)$/u</Mask>
+                    <ValidationMessage>Specify a uint16 value or range (e.g. 15-20).</ValidationMessage>
+                </max_handshake_attempts>
+                <random_trailers type="BooleanField">
+                    <Default>0</Default>
+                    <Required>Y</Required>
+                </random_trailers>
+                <disable_cookies type="BooleanField">
+                    <Default>0</Default>
+                    <Required>Y</Required>
+                </disable_cookies>
+                <!-- Volatile runtime properties -->
+                <cnfFilename type="TextField" volatile="true"/>
+                <statFilename type="TextField" volatile="true"/>
+                <sockFilename type="TextField" volatile="true"/>
+                <pidFilename type="TextField" volatile="true"/>
+                <interface type="TextField" volatile="true"/>
+                <!-- Peer generator storage [default values] -->
+                <endpoint type="TextField">
+                    <AllowNewlines>N</AllowNewlines>
+                </endpoint>
+                <peer_dns type="TextField">
+                    <AllowNewlines>N</AllowNewlines>
+                </peer_dns>
+                <allowed_ips type="TextField">
+                    <AllowNewlines>N</AllowNewlines>
+                </allowed_ips>
+            </server>
+        </servers>
+    </items>
+</model>

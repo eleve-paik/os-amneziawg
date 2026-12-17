@@ -1,0 +1,16 @@
+/core/
+/amneziawg-linux-kernel-module/
+/work/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+.idea/
+.vscode/
+DEVELOPER_GUIDE_zh.md
+
+# Ignore plugins root except the specific plugin path
+/plugins/*
+!/plugins/net/
+/plugins/net/*
+!/plugins/net/amneziawg/
