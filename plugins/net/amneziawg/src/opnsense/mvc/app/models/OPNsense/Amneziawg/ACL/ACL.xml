@@ -13,7 +13,9 @@
         <name>VPN: AmneziaWG: Status</name>
         <patterns>
             <pattern>ui/amneziawg/diagnostics/*</pattern>
-            <pattern>api/amneziawg/service/*</pattern>
+            <pattern>api/amneziawg/service/show</pattern>
+            <pattern>api/amneziawg/service/status</pattern>
+            <pattern>api/amneziawg/service/health</pattern>
             <pattern>api/amneziawg/general/get</pattern>
         </patterns>
     </page-amneziawg-diagnostics>

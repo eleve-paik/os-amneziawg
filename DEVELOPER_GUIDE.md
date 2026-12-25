@@ -43,15 +43,16 @@ This guide is intended for maintainers and secondary developers contributing to 
                                                  | configd Unix Socket (/var/run/configd.socket)
 +------------------------------------------------v-------------------------------------------------+
 |                         3. Orchestration & Service Integration Layer (configd & Templates)       |
-|  - actions_amneziawg.conf: Maps start, stop, restart, configure, show, gen_keypair actions        |
+|  - actions_amneziawg.conf: Maps start, stop, restart, status, health, configure, show, gen_* actions|
 |  - Jinja2 Templates: +TARGETS -> /usr/local/etc/amneziawg/awgX.conf (Dynamic INI generation)     |
 |  - System Hooks: plugins.inc.d/amneziawg.inc (Registers virtual interface ^awg, interface group, CARP)|
 |  - Backend Script Cluster (/usr/local/opnsense/scripts/amneziawg/):                              |
-|    * awg-service-control.php: Instance lifecycle, routing injection, socket liveness self-healing  |
-|    * awg_uapi.py: Pure Python native UAPI client (syncconf, set, showconf)                      |
+|    * awg-service-control.php: Instance lifecycle, incremental routes, CARP standby stop, status  |
+|    * awg_common.py: Shared UAPI socket client, in-process X25519 (cryptography/RFC 7748) & norms |
+|    * awg_uapi.py: Pure Python differential UAPI client (syncconf, set, showconf, health check)   |
 |    * awg_show.py: Aggregates runtime UAPI metrics across instances into structured JSON           |
-|    * gen_keypair.py: X25519 keypair generation, PSK, HeaderProtectionKey & obfuscation generator   |
-|    * reresolve-dns.py: Periodic DNS refresh & UAPI hot-update for stale endpoints                  |
+|    * gen_keypair.py: In-process CSPRNG X25519 keypair, PSK, HPK & AWG 3.1 obfuscation generator  |
+|    * reresolve-dns.py: In-process UAPI DNS refresh for stale hostname endpoints                  |
 +------------------------------------------------+-------------------------------------------------+
                                                  | UAPI Unix Domain Socket & FreeBSD System Calls
 +------------------------------------------------v-------------------------------------------------+
@@ -128,7 +129,7 @@ AmneziaWG 3.1 userspace daemons do not use `netlink`. Instead, they communicate 
 | `PrivateKey` | `private_key` | 64-char lowercase Hex string | Derived from 32-byte Base64 private key |
 | `ListenPort` | `listen_port` | `uint16` integer (1~65535) | UDP listening port |
 | `FwMark` | `fwmark` | `uint32` integer | Firewall mark |
-| *(Internal Cmd)* | `replace_peers` | `true` | Removes unlisted peers during synchronization |
+| *(Internal Peer Cmd)* | `remove` | `true` | Removes deleted peers during differential `syncconf` (without `replace_peers=true`, preserving active roaming sessions) |
 | `Jc` | `jc` | `uint32` integer (0~128) | Junk packet count |
 | `Jmin` | `jmin` | `uint32` integer | Minimum junk size (recommended 8) |
 | `Jmax` | `jmax` | `uint32` integer | Maximum junk size (recommended 80, < MTU) |
@@ -161,8 +162,16 @@ AmneziaWG 3.1 userspace daemons do not use `netlink`. Instead, they communicate 
 ## 4. Complete Codebase Structure & File Mapping
 
 ```text
+.github/workflows/ci-release.yml                 # Automated PHP lint/validation tests, Python tests, pkg build & multi-arch Go release
+build_pkg.py                                     # Cross-platform FreeBSD .pkg/.txz builder (reads plugin hooks directly)
+tests/
+├── test_amneziawg.py                            # Python unit, differential UAPI, schema contract & archive integrity suite
+└── test_validation.php                          # Standalone PHP validation test suite for Server.php & Client.php
+
 plugins/net/amneziawg/
-├── Makefile                                     # FreeBSD plugin Makefile (defines PLUGIN_NAME, VERSION, dependencies)
+├── +POST_INSTALL.pre                            # Pre-creates 0750 /usr/local/etc/amneziawg before template reload
+├── +PRE_DEINSTALL.pre                           # Cleanly stops running amneziawg-go daemons prior to uninstall
+├── Makefile                                     # FreeBSD plugin Makefile (PLUGIN_NAME, VERSION, PLUGIN_NO_ABI=yes)
 ├── pkg-descr                                    # Plugin detailed description
 └── src/                                         # Maps to target system /usr/local/ root
     ├── etc/
@@ -182,7 +191,7 @@ plugins/net/amneziawg/
         │       │           │   ├── ClientController.php  # Peer CRUD, PSK generation, Peer Generator endpoints
         │       │           │   ├── GeneralController.php # Global settings API
         │       │           │   ├── ServerController.php  # Instance CRUD, keypair gen, obfuscation API
-        │       │           │   └── ServiceController.php # Service reconfigure & session diagnostics show API
+        │       │           │   └── ServiceController.php # Service reconfigure, health pre-flight check & diagnostics show API
         │       │           ├── forms/
         │       │           │   ├── dialogConfigBuilder.xml        # Peer generator form
         │       │           │   ├── dialogEditAmneziawgClient.xml  # Peer edit form (with keepalive range support)
@@ -194,36 +203,35 @@ plugins/net/amneziawg/
         │       │   └── OPNsense/
         │       │       └── Amneziawg/
         │       │           ├── ACL/
-        │       │           │   └── ACL.xml               # Menu & API ACL access control definitions
+        │       │           │   └── ACL.xml               # Least-privilege Menu & API ACL access control rules
         │       │           ├── FieldTypes/
         │       │           │   ├── ClientField.php       # Builds Peer <-> Instance topology backreferences
-        │       │           │   └── ServerField.php       # Derives awgX names, cnf/stat/sock file paths
+        │       │           │   └── ServerField.php       # Derives awgX names, cnf/stat/sock/pid file paths
         │       │           ├── Menu/
         │       │           │   └── Menu.xml              # Left sidebar navigation registration (VPN -> AmneziaWG)
-        │       │           ├── Migrations/
-        │       │           │   └── M1_0_0.php            # Model data migration
-        │       │           ├── Client.php                # Peer business model (validates keepalive range)
+        │       │           ├── Client.php                # Peer business model (validates 32B keys & keepalive range)
         │       │           ├── Client.xml                # Peer XML schema
         │       │           ├── General.php               # Global business model
         │       │           ├── General.xml               # Global XML schema
-        │       │           ├── Server.php                # Instance model (with AWG 3.1 deep cross-validation)
+        │       │           ├── Server.php                # Instance model (pure read-only AWG 3.1 cross-validation)
         │       │           └── Server.xml                # Instance XML schema (with config injection prevention)
         │       └── views/
         │           └── OPNsense/
         │               └── Amneziawg/
         │                   ├── diagnostics.volt          # Diagnostics table view
-        │                   └── general.volt              # Unified instance/peer/generator management view
+        │                   └── general.volt              # Unified instance/peer/generator view + daemon health banner
         ├── scripts/
         │   └── amneziawg/
-        │       ├── awg-service-control.php      # Tunnel lifecycle, reload, routing & socket liveness self-healing
+        │       ├── awg-service-control.php      # Tunnel lifecycle, incremental routes, CARP standby stop & status
+        │       ├── awg_common.py                # Shared UAPI socket I/O, normalizers & in-process X25519 derivation
         │       ├── awg_show.py                  # Batched UAPI metric aggregator returning JSON
-        │       ├── awg_uapi.py                  # Pure Python UAPI client (with whitelist & HTML unescape)
-        │       ├── gen_keypair.py               # X25519, PSK, HeaderProtectionKey & gold obfuscation generator
-        │       └── reresolve-dns.py             # Periodic DNS re-resolution for stale endpoints
+        │       ├── awg_uapi.py                  # Differential UAPI client (path whitelist, Fail-Fast <c>, binary health)
+        │       ├── gen_keypair.py               # In-process CSPRNG X25519, PSK, HPK & gold obfuscation generator
+        │       └── reresolve-dns.py             # In-process UAPI DNS re-resolution for stale hostname endpoints
         ├── service/
         │   ├── conf/
         │   │   └── actions.d/
-        │   │       └── actions_amneziawg.conf    # configd action command definitions
+        │   │       └── actions_amneziawg.conf    # configd action command definitions (start/stop/restart/status/health/...)
         │   └── templates/
         │       └── OPNsense/
         │           ├── Amneziawg/
@@ -300,19 +308,20 @@ Output package: `/usr/plugins/net/amneziawg/work/pkg/os-amneziawg-3.1.0_5.pkg`.
 
 ---
 
-### 3. Cross-Platform Packaging on Windows (`build_pkg.py`)
+### 3. Cross-Platform Packaging on Windows / Linux (`build_pkg.py`)
 A pure Python cross-platform builder `build_pkg.py` is included in the project root:
-- **Mechanism**: Reads `Makefile` and `pkg-descr`, scans `src/` to compute `1$<sha256>` hashes, normalizes CRLF line endings to Unix LF, uses `tarfile.USTAR_FORMAT` with leading slashes (`/usr/local/...`), and sets `root:wheel` permissions.
-- **Command** (Run in Windows Terminal):
+- **Mechanism**: Reads `Makefile`, `pkg-descr`, `+POST_INSTALL.pre`, and `+PRE_DEINSTALL.pre` directly (sharing a single source of truth with FreeBSD `make package`), scans `src/` to compute `1$<sha256>` hashes, normalizes CRLF line endings to Unix LF, emits arch-independent (`noarch` / `freebsd:*:*`) metadata, uses `tarfile.USTAR_FORMAT` with leading slashes (`/usr/local/...`), and sets `root:wheel` permissions.
+- **Command** (Run in Windows PowerShell or Linux/macOS terminal):
   ```powershell
   python build_pkg.py
   ```
 - **Outputs**:
   - `work/pkg/os-amneziawg-3.1.0_5.pkg` (Zstandard format)
   - `work/pkg/os-amneziawg-3.1.0_5.txz` (XZ format)
-- **Automated Tests**:
+- **Automated Tests** (Isolated in temporary directories; never mutates `work/pkg/`):
   ```powershell
   python -m unittest discover -s tests -v
+  php tests/test_validation.php
   ```
 
 ---
@@ -341,17 +350,21 @@ When developing or extending features, adhere strictly to the following protocol
 
 ### 1. CPS Tag Compatibility Rule
 - **Allowed Tags**: `<b>`, `<t>`, `<r>`, `<rc>`, `<rd>`.
-- **Forbidden Tag `<c>`**: `<c>` (counter) is an experimental Linux kernel feature. All official desktop and mobile clients (`amneziawg-go`) lack support for `<c>`, resulting in `IPC error -22` crashes.
+- **Forbidden Tag `<c>`**: `<c>` (counter) is an experimental Linux kernel feature. All official desktop and mobile clients (`amneziawg-go`) lack support for `<c>`, resulting in `IPC error -22` crashes. Both `Server::performValidation()` (pure read-only validation without model mutation) and `awg_uapi.py` (Fail-Fast `ValueError`) reject `<c>` explicitly.
 - **MTU Limit**: Total computed bytes for individual CPS signature packets must **not exceed the interface MTU (default 1280)**. `Server.php` includes strict cumulative byte calculations.
 
-### 2. Header Protection & Magic Headers
+### 2. Header Protection, Timings & Magic Headers
 - When `HeaderProtectionKey` is configured, ChaCha20 encrypts headers, requiring `S1 ~ S4` to be `>= 12` bytes.
 - Under Header Protection, `H1 ~ H4` should be set to `1, 2, 3, 4` for optimal performance and zero collision risk.
+- Custom timings enforce `RejectAfterTime.Lo > RekeyAfterTime.Hi + KeepaliveTimeout.Lo + RekeyTimeout.Lo` so sessions always rekey before key material expires.
 
 ### 3. Trailer & Prefix Symmetry
-- With `RandomTrailers = on`, `S1, S2, S3, S4` should be set to identical values (recommended `24 ~ 64` bytes) to prevent packet type misidentification.
-- Without RandomTrailers, `S1 + 56 != S2` must hold to prevent initiation and response size collisions.
+- With `RandomTrailers = on`, `S1, S2, S3, S4` should be set to identical values (recommended `24 ~ 64` bytes). `Server.php` strictly rejects mismatched `S1~S4` whenever `RandomTrailers = on` is combined with ranged `H1~H3` headers, preventing `DeterminePacketTypeAndPadding()` from misclassifying encrypted transport packets as handshakes.
+- Without RandomTrailers, `S1 + 56 != S2`, `S1 + 84 != S3`, and `S2 + 28 != S3` are enforced to prevent handshake size collisions.
 
-### 4. Injection & Traversal Defense
-- Interface names are strictly validated against `^awg[0-9]{1,4}$`.
+### 4. Least-Privilege ACL, Directory Permissions & Injection Defense
+- Interface names are strictly validated against `^awg[0-9]{1,4}$`, and `awg_uapi.py` confines `.conf` reads via `os.path.realpath()` containment inside `/usr/local/etc/amneziawg/`.
 - XML string fields enforce `<AllowNewlines>N</AllowNewlines>` to prevent INI file injection attacks.
+- `+POST_INSTALL.pre` pre-creates `/usr/local/etc/amneziawg` with `0750` permissions before `template reload` runs, preventing world-readable secret files during initial installation.
+- `ACL.xml` scopes the read-only `page-amneziawg-diagnostics` privilege strictly to `service/show`, `service/status`, `service/health`, and `general/get` (never wildcard `service/*`).
+- On CARP standby (`BACKUP`/`INIT`) nodes, `awg-service-control.php` cleanly shuts down dependent `amneziawg-go` instances rather than issuing `ifconfig alias` / `route add` (preventing FreeBSD `SIOCAIFADDR` `IFF_UP` keepalive leaks and standby route pollution).

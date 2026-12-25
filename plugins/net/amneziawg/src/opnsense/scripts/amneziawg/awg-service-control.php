@@ -194,7 +194,8 @@ function awg_start($server, $fhandle, $ifcfgflag = 'up', $reload = false)
         awg_delete_tracked_routes($ifname, $stale_routes);
     }
 
-    foreach ($desired_routes as $entry) {
+    $routes_to_apply = $reload ? $desired_routes : array_diff($desired_routes, $prev_routes);
+    foreach ($routes_to_apply as $entry) {
         list($proto, $dest, $kind) = explode('|', $entry, 3);
         if ($kind === 'gw') {
             $ipprefix = $proto === 'inet' ? '-4' : '-6';
@@ -258,13 +259,19 @@ function get_stat_hash($fhandle)
     ];
 }
 
+function clear_stat_handle($fhandle)
+{
+    fseek($fhandle, 0);
+    ftruncate($fhandle, 0);
+}
+
 $opts = getopt('ah', [], $optind);
 $args = array_slice($argv, $optind);
 
 openlog('amneziawg', LOG_ODELAY, LOG_AUTH);
 
-if (isset($opts['h']) || empty($args) || !in_array($args[0], ['start', 'stop', 'restart', 'configure'])) {
-    echo "Usage: awg-service-control.php [-a] [-h] [stop|start|restart|configure] [uuid|vhid]\n\n";
+if (isset($opts['h']) || empty($args) || !in_array($args[0], ['start', 'stop', 'restart', 'configure', 'status'])) {
+    echo "Usage: awg-service-control.php [-a] [-h] [stop|start|restart|configure|status] [uuid|vhid]\n\n";
     echo "\t-a all instances\n";
 } elseif (isset($opts['a']) || !empty($args[1])) {
     $server_id = $vhid = null;
@@ -275,6 +282,25 @@ if (isset($opts['h']) || empty($args) || !in_array($args[0], ['start', 'stop', '
     }
 
     $action = $args[0];
+
+    if ($action === 'status') {
+        $running = 0;
+        if (!(new OPNsense\Amneziawg\General())->enabled->isEmpty()) {
+            foreach ((new OPNsense\Amneziawg\Server())->servers->server->iterateItems() as $key => $node) {
+                if (empty((string)$node->enabled)) {
+                    continue;
+                } elseif ($server_id != null && $key != $server_id) {
+                    continue;
+                }
+                $ifname = (string)$node->interface;
+                if (does_interface_exist($ifname) && amneziawg_socket_alive((string)$node->sockFilename)) {
+                    $running++;
+                }
+            }
+        }
+        echo $running > 0 ? "amneziawg is running.\n" : "amneziawg is not running.\n";
+        exit(0);
+    }
 
     if (!is_dir('/usr/local/etc/amneziawg')) {
         @mkdir('/usr/local/etc/amneziawg', 0750, true);
@@ -298,26 +324,51 @@ if (isset($opts['h']) || empty($args) || !in_array($args[0], ['start', 'stop', '
             if (!empty($vhids[$carp_depend_on]) && $vhids[$carp_depend_on]['status'] != 'MASTER') {
                 $carp_if_flag = 'down';
             }
-            $server_devs[] = (string)$node->interface;
+            $ifname = (string)$node->interface;
+            $server_devs[] = $ifname;
             $statHandle = fopen((string)$node->statFilename, 'a+e');
             @chmod((string)$node->statFilename, 0600);
             if (flock($statHandle, LOCK_EX)) {
-                $ifdetails = legacy_interfaces_details((string)$node->interface);
+                $ifdetails = legacy_interfaces_details($ifname);
+                $device_active = !empty($ifdetails[$ifname]) ||
+                    amneziawg_socket_alive((string)$node->sockFilename) ||
+                    isvalidpid((string)$node->pidFilename);
+
                 switch ($action) {
                     case 'stop':
                         awg_stop($node);
+                        clear_stat_handle($statHandle);
                         break;
                     case 'start':
-                        awg_start($node, $statHandle, $carp_if_flag);
+                        if ($carp_if_flag === 'down') {
+                            if ($device_active) {
+                                awg_stop($node);
+                            }
+                            clear_stat_handle($statHandle);
+                            syslog(
+                                LOG_NOTICE,
+                                "amneziawg instance {$node->name} ({$ifname}) kept stopped: CARP VHID not MASTER"
+                            );
+                        } else {
+                            awg_start($node, $statHandle, $carp_if_flag);
+                        }
                         break;
                     case 'restart':
                         awg_stop($node);
-                        awg_start($node, $statHandle, $carp_if_flag);
+                        clear_stat_handle($statHandle);
+                        if ($carp_if_flag === 'down') {
+                            syslog(
+                                LOG_NOTICE,
+                                "amneziawg instance {$node->name} ({$ifname}) kept stopped after restart: CARP VHID not MASTER"
+                            );
+                        } else {
+                            awg_start($node, $statHandle, $carp_if_flag);
+                        }
                         break;
                     case 'configure':
                         $ifstatus = '-';
-                        if (!empty($ifdetails[(string)$node->interface])) {
-                            $ifstatus = in_array('up', $ifdetails[(string)$node->interface]['flags']) ? 'up' : 'down';
+                        if (!empty($ifdetails[$ifname])) {
+                            $ifstatus = in_array('up', $ifdetails[$ifname]['flags']) ? 'up' : 'down';
                         }
 
                         if (!empty($carp_depend_on) && !empty($vhid)) {
@@ -326,12 +377,30 @@ if (isset($opts['h']) || empty($args) || !in_array($args[0], ['start', 'stop', '
                                 sprintf(
                                     "AmneziaWG configure event instance %s (%s) vhid: %s carp: %s interface: %s",
                                     $node->name,
-                                    $node->interface,
+                                    $ifname,
                                     $vhid,
                                     !empty($vhids[$carp_depend_on]) ? $vhids[$carp_depend_on]['status'] : '-',
                                     $ifstatus
                                 )
                             );
+                        }
+
+                        if ($carp_if_flag === 'down') {
+                            /*
+                             * On CARP BACKUP/INIT nodes, shut down the userspace daemon completely instead
+                             * of calling ifconfig alias/route add (which triggers FreeBSD SIOCAIFADDR IFF_UP
+                             * and leaks keepalives/routes from the standby node).
+                             */
+                            if ($device_active) {
+                                syslog(
+                                    LOG_NOTICE,
+                                    "amneziawg instance {$node->name} ({$ifname}) stopping: CARP VHID not MASTER"
+                                );
+                                awg_stop($node);
+                                $recreated_any = true;
+                            }
+                            clear_stat_handle($statHandle);
+                            break;
                         }
 
                         $stat_hash = get_stat_hash($statHandle);
@@ -340,17 +409,20 @@ if (isset($opts['h']) || empty($args) || !in_array($args[0], ['start', 'stop', '
 
                         if (
                             @md5_file((string)$node->cnfFilename) != $stat_hash['file'] ||
-                            empty($ifdetails[(string)$node->interface]) ||
+                            empty($ifdetails[$ifname]) ||
                             !amneziawg_socket_alive((string)$node->sockFilename) ||
                             $debug_changed
                         ) {
                             $reload = false;
+                            if (empty($ifdetails[$ifname])) {
+                                $recreated_any = true;
+                            }
 
-                            if ($debug_changed && !empty($ifdetails[(string)$node->interface])) {
+                            if ($debug_changed && !empty($ifdetails[$ifname])) {
                                 /* amneziawg-go reads LOG_LEVEL only at startup, so restart daemon to apply debug toggle */
                                 syslog(
                                     LOG_NOTICE,
-                                    "amneziawg instance {$node->name} ({$node->interface}) " .
+                                    "amneziawg instance {$node->name} ({$ifname}) " .
                                     "debug log setting changed; restarting daemon."
                                 );
                                 awg_stop($node);
@@ -359,13 +431,13 @@ if (isset($opts['h']) || empty($args) || !in_array($args[0], ['start', 'stop', '
                             } elseif ($stat_hash['interface'] != awg_reconfigure_hash($node)) {
                                 syslog(
                                     LOG_NOTICE,
-                                    "amneziawg instance {$node->name} ({$node->interface}) " .
+                                    "amneziawg instance {$node->name} ({$ifname}) " .
                                     "can not reconfigure without stopping it first."
                                 );
 
-                                if (!empty($ifdetails[(string)$node->interface])) {
-                                    interfaces_addresses_flush((string)$node->interface, 4, $ifdetails);
-                                    interfaces_addresses_flush((string)$node->interface, 6, $ifdetails);
+                                if (!empty($ifdetails[$ifname])) {
+                                    interfaces_addresses_flush($ifname, 4, $ifdetails);
+                                    interfaces_addresses_flush($ifname, 6, $ifdetails);
                                 }
                                 $reload = true;
                             }
@@ -374,11 +446,11 @@ if (isset($opts['h']) || empty($args) || !in_array($args[0], ['start', 'stop', '
                         } elseif ($ifstatus != $carp_if_flag) {
                             syslog(
                                 LOG_NOTICE,
-                                "amneziawg instance {$node->name} ({$node->interface}) " .
+                                "amneziawg instance {$node->name} ({$ifname}) " .
                                 "switching to " . strtoupper($carp_if_flag)
                             );
 
-                            mwexecf('/sbin/ifconfig %s %s', [(string)$node->interface, $carp_if_flag]);
+                            mwexecf('/sbin/ifconfig %s %s', [$ifname, $carp_if_flag]);
                         }
                         break;
                 }

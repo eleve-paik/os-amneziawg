@@ -65,7 +65,8 @@ Real-time peer connection status (`Online` / `Stale` / `Offline`) and TX/RX traf
 - **Full AmneziaWG 3.1 Suite**: Supports traditional AWG 1.0/2.0 features like junk packets (`Jc`) and magic headers (`H1~H4`), plus 3.1 additions including ChaCha20 header protection (`HeaderProtectionKey`), content padding additions (`ContentPaddingAddition`), custom timing ranges (`RekeyAfterTime`), random trailers (`RandomTrailers`), and active-probing cookie suppression (`DisableCookies`).
 - **Gold Standard One-Click Presets**: Features an automated obfuscation parameter generator aligned with Amnezia's latest anti-censorship guidelines—instantly configuring realistic QUIC Initial handshake simulation (`I1`) and symmetric prefix padding.
 - **One-Click Client Provisioning**: Built-in Peer Generator inherits all advanced obfuscation settings from the selected instance, instantly generating standard `.conf` configuration files and QR codes compatible with official Windows, Android, iOS, and macOS clients.
-- **Zero-Disruption Differential Hot-Reload & Clean Lifecycle**: True diff-based UAPI `syncconf` preserves active peer sessions, roaming endpoints, and traffic counters during peer updates or WAN IP events; clearing obfuscation fields resets `amneziawg-go` cleanly; stale routes are removed automatically; uninstall cleanly stops all daemons via `pre-deinstall`.
+- **Pre-Flight Daemon Health Check**: Automatically verifies `/usr/local/bin/amneziawg-go` presence, executable permissions, host FreeBSD architecture compatibility, and AmneziaWG 3.1 UAPI capability, displaying an immediate warning banner in the Web UI if the binary is missing or outdated.
+- **Zero-Disruption Differential Hot-Reload & Clean Lifecycle**: True diff-based UAPI `syncconf` preserves active peer sessions, roaming endpoints, and traffic counters during peer updates or WAN IP events; clearing obfuscation fields resets `amneziawg-go` cleanly; routes are added and removed incrementally; CARP standby nodes cleanly shut down daemons without leaking keepalives or routes; uninstall cleanly stops all daemons via `pre-deinstall`.
 
 ---
 
@@ -291,14 +292,17 @@ On the OPNsense dashboard:
 
 ### Q1: No `awg0` interface appears after clicking Apply, or the Status page is empty?
 This is the most common first-time deployment issue. Check in the following order:
-1. **Verify the `amneziawg-go` binary exists and matches your FreeBSD architecture**:
+1. **Check the Web UI health banner & verify `/usr/local/bin/amneziawg-go`**:
+   The **VPN -> AmneziaWG** page automatically runs a pre-flight check against `/usr/local/bin/amneziawg-go` and displays a red/yellow warning banner if the binary is missing, non-executable, compiled for the wrong CPU architecture, or lacks AmneziaWG 3.1 UAPI support. You can also run the same check via SSH:
    ```sh
+   configctl amneziawg health
+   configctl amneziawg status
    ls -la /usr/local/bin/amneziawg-go
    file /usr/local/bin/amneziawg-go
    /usr/local/bin/amneziawg-go --version
    ```
    - Ensure execute permission is set (`chmod 0755 /usr/local/bin/amneziawg-go`).
-   - `file` must report a FreeBSD binary for your CPU (e.g. `ELF 64-bit LSB executable, x86-64, FreeBSD`). Forgetting `GOOS=freebsd` or picking the wrong `GOARCH` during cross-compilation causes silent startup failure (`Exec format error`).
+   - `file` must report a FreeBSD binary for your CPU (e.g. `ELF 64-bit LSB executable, x86-64, FreeBSD`). Forgetting `GOOS=freebsd` or picking the wrong `GOARCH` during cross-compilation causes startup failure (`Exec format error`).
 2. **Verify enable switches**: Make sure both **Enable AmneziaWG** (bottom General Settings) and the individual instance's **Enabled** checkbox are checked, then click **Apply**.
 3. **Check runtime sockets and logs**: Verify `awg0.sock` and `awg0.pid` exist under `/var/run/amneziawg/`, and inspect **VPN -> AmneziaWG -> Log File** for errors.
 
@@ -322,6 +326,8 @@ This is the most common first-time deployment issue. Check in the following orde
 The plugin enforces strict pre-flight validation to prevent broken daemon states:
 - **`S1~S4 must be at least 12 bytes when Header Protection Key is enabled`**: ChaCha20 Header Protection uses the first 12 bytes of `S1~S4` as its nonce; set all of `S1~S4 >= 12` (identical values like `24~64` are recommended with `RandomTrailers`).
 - **`Private/Public key must be a valid 32-byte Base64-encoded key`**: The pasted key is truncated or contains invalid characters; verify the full 44-char Base64 key or regenerate with the Gear button.
+- **`S1, S2, S3, and S4 must be identical when Random Trailers is enabled with ranged H1-H3 headers`**: When `RandomTrailers = on` and `H1~H3` are ranges, mismatched `S1~S4` values can cause `amneziawg-go` to misclassify encrypted transport packets as handshake messages and drop them. Set `S1=S2=S3=S4` (or keep `H1~H4` at `1, 2, 3, 4` with Header Protection).
+- **`RejectAfterTime lower bound must exceed RekeyAfterTime upper bound + KeepaliveTimeout + RekeyTimeout`**: Prevents session keys from expiring and dropping traffic before rekeying completes.
 - **Pasting legacy configs with `<c>` tag**: `<c>` is an experimental Linux-only tag unsupported by official desktop/mobile clients; remove `<c>` or click the Magic Wand button to generate a universal `I1` (`<b>`, `<t>`, `<r>`).
 
 ### Q6: How do I enable verbose debug logging to diagnose handshakes or UAPI sync?

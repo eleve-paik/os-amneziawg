@@ -29,7 +29,6 @@
 import base64
 import os
 import secrets
-import subprocess
 import sys
 
 try:
@@ -41,33 +40,20 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-from awg_common import wg_bin, x25519_base  # noqa: E402
+from awg_common import x25519_public_from_private_bytes  # noqa: E402
 
 
 def gen_random_key_b64():
-    wg = wg_bin()
-    if wg:
-        sp = subprocess.run([wg, 'genpsk'], capture_output=True, text=True)
-        if sp.returncode == 0 and sp.stdout.strip():
-            return sp.stdout.strip()
     return base64.b64encode(os.urandom(32)).decode('ascii')
 
 
 def keypair():
-    wg = wg_bin()
-    if wg:
-        sp = subprocess.run([wg, 'genkey'], capture_output=True, text=True)
-        if sp.returncode == 0:
-            privkey = sp.stdout.strip()
-            sp = subprocess.run([wg, 'pubkey'], input=privkey, capture_output=True, text=True)
-            if sp.returncode == 0:
-                return {'privkey': privkey, 'pubkey': sp.stdout.strip()}
     raw_priv = bytearray(os.urandom(32))
     raw_priv[0] &= 248
     raw_priv[31] &= 127
     raw_priv[31] |= 64
     priv_b64 = base64.b64encode(bytes(raw_priv)).decode('ascii')
-    pub_b64 = base64.b64encode(x25519_base(raw_priv)).decode('ascii')
+    pub_b64 = base64.b64encode(x25519_public_from_private_bytes(raw_priv)).decode('ascii')
     return {'privkey': priv_b64, 'pubkey': pub_b64}
 
 

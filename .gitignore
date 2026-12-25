@@ -1,5 +1,3 @@
-/core/
-/amneziawg-linux-kernel-module/
 /work/
 __pycache__/
 *.pyc
@@ -7,9 +5,8 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/
-DEVELOPER_GUIDE_zh.md
 
-# Ignore plugins root except the specific plugin path
+# Allow optional OPNsense plugins tree checkout around plugins/net/amneziawg/ for FreeBSD `make package`
 /plugins/*
 !/plugins/net/
 /plugins/net/*

@@ -36,7 +36,7 @@ def parse_makefile(path):
         'PLUGIN_LICENSE': 'BSD2CLAUSE',
         'PLUGIN_TIER': '3',
         'PLUGIN_ABI': '26.7',
-        'PLUGIN_ARCH': 'amd64',
+        'PLUGIN_ARCH': 'noarch',
     }
     if os.path.exists(path):
         with open(path, 'r', encoding='utf-8') as f:
@@ -58,8 +58,18 @@ def is_executable(rel_path, content):
     return False
 
 
-def build():
-    os.makedirs(DIST_DIR, exist_ok=True)
+def read_hook_script(filename):
+    path = os.path.join(PLUGIN_DIR, filename)
+    if not os.path.isfile(path):
+        return ''
+    with open(path, 'r', encoding='utf-8') as f:
+        text = f.read().replace('\r\n', '\n').strip()
+    return (text + '\n') if text else ''
+
+
+def build(output_dir=None):
+    dist_dir = output_dir or DIST_DIR
+    os.makedirs(dist_dir, exist_ok=True)
     mk_info = parse_makefile(os.path.join(PLUGIN_DIR, 'Makefile'))
     pkg_name = f"os-{mk_info['PLUGIN_NAME']}"
     rev = f"_{mk_info['PLUGIN_REVISION']}" if mk_info['PLUGIN_REVISION'] != '0' else ''
@@ -77,7 +87,7 @@ def build():
     # Version file (/usr/local/opnsense/version/amneziawg)
     version_json = json.dumps({
         "product_abi": mk_info.get("PLUGIN_ABI", "26.7"),
-        "product_arch": mk_info.get("PLUGIN_ARCH", "amd64"),
+        "product_arch": mk_info.get("PLUGIN_ARCH", "noarch"),
         "product_conflicts": "",
         "product_email": mk_info.get("PLUGIN_MAINTAINER", "opnsense@amnezia.org"),
         "product_hash": pkg_version,
@@ -106,22 +116,18 @@ def build():
             content = content.replace(b'\r\n', b'\n')
             staged[target_path] = (content, is_executable(rel_path, content))
 
-    # 2. Lifecycle scripts
+    # 2. Lifecycle scripts (single source of truth shared with FreeBSD make package hooks)
+    post_install_pre = read_hook_script('+POST_INSTALL.pre')
     post_install_script = (
-        "mkdir -p /usr/local/etc/amneziawg && chmod 0750 /usr/local/etc/amneziawg\n"
-        "if [ -f /usr/local/opnsense/scripts/firmware/register.php ]; then /usr/local/opnsense/scripts/firmware/register.php install os-amneziawg; fi\n"
-        "if [ -f /usr/local/etc/rc.d/configd ]; then /usr/local/etc/rc.d/configd restart; fi\n"
-        "if [ -f /usr/local/opnsense/mvc/script/run_migrations.php ]; then /usr/local/opnsense/mvc/script/run_migrations.php OPNsense/Amneziawg; fi\n"
-        "if [ -f /usr/local/etc/rc.configure_plugins ]; then echo \"Reloading plugin configuration\"; /usr/local/etc/rc.configure_plugins POST_INSTALL; fi\n"
-        "if [ -f /usr/local/sbin/configctl ]; then echo -n \"Reloading template OPNsense/Amneziawg: \"; /usr/local/sbin/configctl template reload OPNsense/Amneziawg; fi\n"
-        "if [ -f /usr/local/sbin/configctl ]; then echo -n \"Reloading template OPNsense/Syslog: \"; /usr/local/sbin/configctl template reload OPNsense/Syslog; fi\n"
+        post_install_pre
+        + "if [ -f /usr/local/opnsense/scripts/firmware/register.php ]; then /usr/local/opnsense/scripts/firmware/register.php install os-amneziawg; fi\n"
+        + "if [ -f /usr/local/etc/rc.d/configd ]; then /usr/local/etc/rc.d/configd restart; fi\n"
+        + "if [ -f /usr/local/opnsense/mvc/script/run_migrations.php ]; then /usr/local/opnsense/mvc/script/run_migrations.php OPNsense/Amneziawg; fi\n"
+        + "if [ -f /usr/local/etc/rc.configure_plugins ]; then echo \"Reloading plugin configuration\"; /usr/local/etc/rc.configure_plugins POST_INSTALL; fi\n"
+        + "if [ -f /usr/local/sbin/configctl ]; then echo -n \"Reloading template OPNsense/Amneziawg: \"; /usr/local/sbin/configctl template reload OPNsense/Amneziawg; fi\n"
+        + "if [ -f /usr/local/sbin/configctl ]; then echo -n \"Reloading template OPNsense/Syslog: \"; /usr/local/sbin/configctl template reload OPNsense/Syslog; fi\n"
     )
-    pre_deinstall_script = (
-        "if [ -x /usr/local/opnsense/scripts/amneziawg/awg-service-control.php ]; then\n"
-        "    echo \"Stopping running AmneziaWG instances...\"\n"
-        "    /usr/local/opnsense/scripts/amneziawg/awg-service-control.php -a stop\n"
-        "fi\n"
-    )
+    pre_deinstall_script = read_hook_script('+PRE_DEINSTALL.pre')
     post_deinstall_script = (
         "if [ -f /usr/local/opnsense/scripts/firmware/register.php ]; then /usr/local/opnsense/scripts/firmware/register.php remove os-amneziawg; fi\n"
         "if [ -f /usr/local/etc/rc.d/configd ]; then /usr/local/etc/rc.d/configd restart; fi\n"
@@ -138,7 +144,7 @@ def build():
 
     annotations = {
         "product_abi": mk_info.get("PLUGIN_ABI", "26.7"),
-        "product_arch": mk_info.get("PLUGIN_ARCH", "amd64"),
+        "product_arch": mk_info.get("PLUGIN_ARCH", "noarch"),
         "product_conflicts": "",
         "product_email": mk_info.get("PLUGIN_MAINTAINER", "opnsense@amnezia.org"),
         "product_hash": pkg_version,
@@ -220,14 +226,14 @@ def build():
     outputs = []
 
     if HAS_ZSTD:
-        pkg_file = os.path.join(DIST_DIR, f"{pkg_name}-{pkg_version}.pkg")
+        pkg_file = os.path.join(dist_dir, f"{pkg_name}-{pkg_version}.pkg")
         cctx = zstandard.ZstdCompressor(level=19)
         compressed = cctx.compress(tar_bytes)
         with open(pkg_file, 'wb') as f:
             f.write(compressed)
         outputs.append((pkg_file, len(compressed), "Zstandard (default FreeBSD/OPNsense format)"))
 
-    txz_file = os.path.join(DIST_DIR, f"{pkg_name}-{pkg_version}.txz")
+    txz_file = os.path.join(dist_dir, f"{pkg_name}-{pkg_version}.txz")
     xz_data = lzma.compress(tar_bytes, preset=9)
     with open(txz_file, 'wb') as f:
         f.write(xz_data)
@@ -245,6 +251,7 @@ def build():
     print("Installation on OPNsense:")
     print(f"  pkg add {os.path.basename(outputs[0][0])}")
     print("=" * 60)
+    return pkg_name, pkg_version, outputs
 
 
 if __name__ == '__main__':

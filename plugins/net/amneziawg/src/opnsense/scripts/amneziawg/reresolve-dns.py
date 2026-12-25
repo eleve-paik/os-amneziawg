@@ -29,10 +29,15 @@
 import glob
 import ipaddress
 import os
-import subprocess
+import sys
 import time
 
-UAPI_SCRIPT = '/usr/local/opnsense/scripts/amneziawg/awg_uapi.py'
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+from awg_common import CONF_DIR, uapi_is_ok, uapi_request  # noqa: E402
+from awg_uapi import list_interfaces, parse_conf_file, resolve_endpoint  # noqa: E402
 
 
 def is_hostname_endpoint(ep):
@@ -58,62 +63,83 @@ def is_hostname_endpoint(ep):
 
 
 def parse_range_hi(val, default_val):
-    val = val.strip()
+    val = str(val).strip()
+    if not val or val == '0':
+        return default_val
     if '-' in val:
         parts = val.split('-', 1)
-        if parts[1].isdigit():
+        if parts[1].isdigit() and int(parts[1]) > 0:
             return int(parts[1])
-    elif val.isdigit():
+    elif val.isdigit() and int(val) > 0:
         return int(val)
     return default_val
 
 
+def collect_handshake_ages(now_ts=None):
+    """Query all running UAPI sockets in-process and return {(ifname, pubkey_hex): age_seconds}."""
+    ts_now = time.time() if now_ts is None else now_ts
+    ages = {}
+    for ifname in list_interfaces('all'):
+        try:
+            raw = uapi_request(ifname, 'get=1\n\n', timeout=3.0)
+        except Exception as exc:
+            sys.stderr.write(f"reresolve-dns warning: failed to query {ifname}: {exc}\n")
+            continue
+        cur_peer = None
+        for line in raw.splitlines():
+            if '=' not in line:
+                continue
+            k, v = line.split('=', 1)
+            if k == 'public_key':
+                cur_peer = v.strip().lower()
+            elif k == 'last_handshake_time_sec' and cur_peer and v.strip().isdigit():
+                ages[(ifname, cur_peer)] = ts_now - int(v.strip())
+    return ages
+
+
+def compute_stale_threshold(device_kv):
+    rekey_hi = parse_range_hi(device_kv.get('rekey_after_time', ''), 120)
+    keepalive_hi = parse_range_hi(device_kv.get('keepalive_timeout', ''), 10)
+    rekey_timeout_hi = parse_range_hi(device_kv.get('rekey_timeout', ''), 5)
+    return max(135, rekey_hi + keepalive_hi + rekey_timeout_hi)
+
+
 def main():
-    sp = subprocess.run([UAPI_SCRIPT, 'showhandshake', 'all'], capture_output=True, text=True)
-    ts_now = time.time()
-    handshakes = {}
-    for line in sp.stdout.split('\n'):
-        parts = line.split()
-        if len(parts) == 3 and parts[2].isdigit():
-            handshakes["%s-%s" % (parts[0], parts[1])] = ts_now - int(parts[2])
+    handshakes = collect_handshake_ages()
 
-    for filename in glob.glob('/usr/local/etc/amneziawg/*.conf'):
-        this_peer = {}
+    for filename in sorted(glob.glob(os.path.join(CONF_DIR, '*.conf'))):
         ifname = os.path.basename(filename).split('.')[0]
-        stale_threshold = 135
-        with open(filename, 'r', encoding='utf-8') as fhandle:
-            for line in fhandle:
-                stripped = line.strip()
-                if stripped.startswith('RekeyAfterTime'):
-                    rekey_hi = parse_range_hi(stripped.split('=', 1)[1], 120)
-                    stale_threshold = max(135, rekey_hi + 15)
-                elif stripped.startswith('[Peer]'):
-                    this_peer = {'ifname': ifname}
-                elif stripped.startswith('PublicKey'):
-                    this_peer['PublicKey'] = stripped.split('=', 1)[1].strip()
-                elif stripped.startswith('Endpoint'):
-                    this_peer['Endpoint'] = stripped.split('=', 1)[1].strip()
-                elif stripped.startswith('AllowedIPs'):
-                    this_peer['AllowedIPs'] = stripped.split('=', 1)[1].strip()
+        try:
+            parsed = parse_conf_file(filename, resolve_endpoints=False)
+        except Exception as exc:
+            sys.stderr.write(f"reresolve-dns warning: failed to parse {filename}: {exc}\n")
+            continue
 
-                if 'Endpoint' in this_peer and 'PublicKey' in this_peer and 'AllowedIPs' in this_peer:
-                    if is_hostname_endpoint(this_peer['Endpoint']):
-                        peer_key = "%(ifname)s-%(PublicKey)s" % this_peer
-                        if handshakes.get(peer_key, stale_threshold + 1) > stale_threshold:
-                            subprocess.run(
-                                [
-                                    UAPI_SCRIPT,
-                                    'set',
-                                    ifname,
-                                    'peer',
-                                    this_peer['PublicKey'],
-                                    'endpoint',
-                                    this_peer['Endpoint'],
-                                ],
-                                capture_output=True,
-                                text=True,
-                            )
-                    this_peer = {}
+        stale_threshold = compute_stale_threshold(parsed['device'])
+        for pk_hex, peer in parsed['peers'].items():
+            raw_ep = peer.get('raw_endpoint') or ''
+            if not raw_ep or not is_hostname_endpoint(raw_ep):
+                continue
+            age = handshakes.get((ifname, pk_hex), stale_threshold + 1)
+            if age <= stale_threshold:
+                continue
+            resolved = resolve_endpoint(raw_ep)
+            if not resolved:
+                continue
+            try:
+                resp = uapi_request(
+                    ifname,
+                    f"set=1\npublic_key={pk_hex}\nendpoint={resolved}\n\n",
+                    timeout=5.0,
+                )
+                if not uapi_is_ok(resp):
+                    sys.stderr.write(
+                        f"reresolve-dns warning: UAPI set endpoint failed on {ifname}: {resp.strip()}\n"
+                    )
+            except Exception as exc:
+                sys.stderr.write(
+                    f"reresolve-dns warning: failed to update {ifname} peer endpoint: {exc}\n"
+                )
 
 
 if __name__ == '__main__':

@@ -42,9 +42,16 @@ jobs:
       - name: Lint all plugin PHP files
         run: |
           find plugins/net/amneziawg/src -type f \( -name '*.php' -o -name '*.inc' \) -print0 | xargs -0 -n1 php -l
+          php -l tests/test_validation.php
+
+      - name: Run PHP model validation test suite
+        run: php tests/test_validation.php
 
       - name: Run Python unit & contract test suite
         run: python3 -m unittest discover -s tests -v
+
+      - name: Build FreeBSD plugin packages (.pkg & .txz)
+        run: python3 build_pkg.py
 
       - name: Cross-compile amneziawg-go for FreeBSD amd64 & arm64
         run: |

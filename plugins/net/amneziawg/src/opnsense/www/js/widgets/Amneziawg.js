@@ -55,17 +55,20 @@ export default class Amneziawg extends BaseTableWidget {
         }
 
         const response = await this.ajaxCall('/api/amneziawg/service/show');
+        const peers = (response && response.rows)
+            ? response.rows.filter(row => row.type == 'peer')
+            : [];
 
-        if (!response || !response.rows || response.rows.length === 0) {
+        if (peers.length === 0) {
             this.displayError(this.translations.notunnels);
             return;
         }
 
-        if (!this.dataChanged('awg-tunnels', response.rows)) {
+        if (!this.dataChanged('awg-tunnels', peers)) {
             return;
         }
 
-        this.processTunnels(response.rows);
+        this.processTunnels(peers);
     }
 
     displayError(message) {
@@ -76,9 +79,9 @@ export default class Amneziawg extends BaseTableWidget {
 
     processTunnels(newTunnels) {
         $('.amneziawg-interface').tooltip('hide');
+        $('#awgTunnelTable').children('.error-message').remove();
 
         let tunnels = newTunnels
-            .filter(row => row.type == 'peer')
             .map(row => ({
                 if: row.if,
                 name: row.name,
@@ -125,7 +128,7 @@ export default class Amneziawg extends BaseTableWidget {
                 </span>
             </div>`;
 
-        super.updateTable('awgTunnelTable', [[summaryRow, '']], 'awg-summary');
+        let tableRows = [[summaryRow, '']];
 
         tunnels.forEach(tunnel => {
             let header = `
@@ -159,9 +162,10 @@ export default class Amneziawg extends BaseTableWidget {
                         : ''}
                 </div>`;
 
-            super.updateTable('awgTunnelTable', [[header, row]], tunnel.uniqueId);
+            tableRows.push([header, row]);
         });
 
+        super.updateTable('awgTunnelTable', tableRows);
         $('.amneziawg-interface').tooltip({container: 'body'});
     }
 }

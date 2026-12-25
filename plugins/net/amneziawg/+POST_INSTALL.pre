@@ -1,0 +1,1 @@
+mkdir -p /usr/local/etc/amneziawg && chmod 0750 /usr/local/etc/amneziawg

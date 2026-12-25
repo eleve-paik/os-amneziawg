@@ -36,6 +36,22 @@
             $('.selectpicker').selectpicker('refresh');
         });
 
+        /**
+         * Pre-flight health check for /usr/local/bin/amneziawg-go binary presence, arch & AWG 3.1 support
+         */
+        ajaxGet('/api/amneziawg/service/health', {}, function(data, status){
+            if (data && data.status && data.status !== 'ok') {
+                const $alert = $('#awg_health_alert');
+                $alert
+                    .removeClass('alert-danger alert-warning')
+                    .addClass(data.status === 'outdated' ? 'alert-warning' : 'alert-danger');
+                $('#awg_health_msg').text(
+                    data.message || '{{ lang._("AmneziaWG userspace daemon health check failed.") }}'
+                );
+                $alert.show();
+            }
+        });
+
         const grid_peers = $("#{{formGridAmneziawgClient['table_id']}}").UIBootgrid({
             search: '/api/amneziawg/client/search_client',
             get: '/api/amneziawg/client/get_client/',
@@ -284,12 +300,11 @@
         /**
          * Toggle peer generator reference mode
          */
-        function configbuilder_set_reference_mode(enabled)
+        function configbuilder_set_reference_mode(enabled, allow_server_switch = false)
         {
             $("#configbuilder\\.name").prop("disabled", enabled);
 
             [
-                "servers",
                 "endpoint",
                 "peer_dns",
                 "tunneladdress",
@@ -303,6 +318,7 @@
             ].forEach(function(field) {
                 $("#row_configbuilder\\." + field).toggle(!enabled);
             });
+            $("#row_configbuilder\\.servers").toggle(!enabled || allow_server_switch);
 
             $("#pskgen_cb").toggle(!enabled);
         }
@@ -312,11 +328,9 @@
          */
         function configbuilder_load_reference(row)
         {
-            const server_id = (row.servers || '').split(',')[0];
-
-            $("#configbuilder\\.servers")
-                .val(server_id)
-                .selectpicker('refresh');
+            const server_ids = (row.servers || '').split(',').filter(Boolean);
+            const server_id = server_ids[0] || '';
+            const allow_switch = server_ids.length > 1;
 
             $("#configbuilder\\.name").val(row.name);
             $("#configbuilder\\.pubkey").val(row.pubkey);
@@ -325,13 +339,32 @@
             $("#configbuilder\\.address").val(row.tunneladdress);
             $("#configbuilder\\.keepalive").val(row.keepalive);
 
+            if (allow_switch) {
+                ajaxGet('/api/amneziawg/client/list_servers', {}, function(data, status) {
+                    if (data && data.rows) {
+                        const $sel = $("#configbuilder\\.servers");
+                        $sel.empty();
+                        data.rows.forEach(function(srv) {
+                            if (server_ids.includes(srv.uuid)) {
+                                $sel.append($("<option/>").val(srv.uuid).text(srv.name));
+                            }
+                        });
+                        $sel.val(server_id).selectpicker('refresh');
+                    }
+                });
+            } else {
+                $("#configbuilder\\.servers")
+                    .val(server_id)
+                    .selectpicker('refresh');
+            }
+
             if (server_id) {
                 configbuilder_load_server(server_id, function() {
-                    configbuilder_set_reference_mode(true);
+                    configbuilder_set_reference_mode(true, allow_switch);
                 }, false);
             } else {
                 current_server_awg = {};
-                configbuilder_set_reference_mode(true);
+                configbuilder_set_reference_mode(true, false);
                 configbuilder_update_config();
             }
         }
@@ -354,7 +387,7 @@
         });
 
         $("#configbuilder\\.servers").change(function(){
-            configbuilder_load_server($(this).val());
+            configbuilder_load_server($(this).val(), null, configbuilder_reference === null);
         });
 
         $("#btn_configbuilder_cancel").click(function() {
@@ -489,6 +522,13 @@
         });
     });
 </script>
+
+<!-- Pre-flight binary health warning banner (hidden when healthy) -->
+<div id="awg_health_alert" class="alert alert-danger" style="display:none; margin-bottom: 12px;" role="alert">
+    <i class="fa fa-exclamation-triangle fa-fw"></i>
+    <strong>{{ lang._('AmneziaWG Daemon Warning:') }}</strong>
+    <span id="awg_health_msg"></span>
+</div>
 
 <!-- Navigation bar -->
 <ul class="nav nav-tabs" data-tabs="tabs" id="maintabs">

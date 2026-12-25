@@ -31,13 +31,20 @@ import ipaddress
 import os
 import re
 import socket
+import subprocess
 import sys
+
+try:
+    import ujson
+except ImportError:
+    import json as ujson
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 from awg_common import (  # noqa: E402
+    BIN_PATH,
     CONF_DIR,
     SOCKET_DIR,
     ZERO_KEY_HEX,
@@ -49,6 +56,13 @@ from awg_common import (  # noqa: E402
     uapi_is_ok,
     uapi_request,
 )
+
+AWG31_REQUIRED_BINARY_MARKERS = (
+    b'header_protection_key',
+    b'random_trailers',
+    b'disable_cookies',
+)
+UNSUPPORTED_CPS_C_TAG_RE = re.compile(r'<c(?:\s+[^>]*)?>')
 
 # Explicit device-level defaults so cleared fields reset cleanly in amneziawg-go.
 DEVICE_DEFAULTS = (
@@ -111,24 +125,16 @@ INTERFACE_STR_KEYS = {
     'i4': 'i4',
     'i5': 'i5',
     'contentpaddingaddition': 'content_padding_addition',
-    'content_padding_addition': 'content_padding_addition',
     'rekeyaftertime': 'rekey_after_time',
-    'rekey_after_time': 'rekey_after_time',
     'rekeytimeout': 'rekey_timeout',
-    'rekey_timeout': 'rekey_timeout',
     'rejectaftertime': 'reject_after_time',
-    'reject_after_time': 'reject_after_time',
     'keepalivetimeout': 'keepalive_timeout',
-    'keepalive_timeout': 'keepalive_timeout',
     'maxhandshakeattempts': 'max_handshake_attempts',
-    'max_handshake_attempts': 'max_handshake_attempts',
 }
 
 INTERFACE_BOOL_KEYS = {
     'randomtrailers': 'random_trailers',
-    'random_trailers': 'random_trailers',
     'disablecookies': 'disable_cookies',
-    'disable_cookies': 'disable_cookies',
 }
 
 
@@ -192,7 +198,7 @@ def resolve_endpoint(ep):
     return None
 
 
-def parse_conf_file(conf_path):
+def parse_conf_file(conf_path, resolve_endpoints=True):
     """Parse an awgX.conf INI file into normalized device & peer structures."""
     private_key_hex = None
     device_kv = dict(DEVICE_DEFAULTS)
@@ -223,15 +229,15 @@ def parse_conf_file(conf_path):
             if '=' not in line:
                 continue
             k, v = line.split('=', 1)
-            k_norm = k.strip().lower()
+            k_norm = k.strip().lower().replace('_', '')
             v_norm = v.strip()
             if not v_norm:
                 continue
 
             if current_section == 'interface':
-                if k_norm in ('privatekey', 'private_key'):
+                if k_norm == 'privatekey':
                     private_key_hex = b64_to_hex(v_norm)
-                elif k_norm in ('headerprotectionkey', 'header_protection_key'):
+                elif k_norm == 'headerprotectionkey':
                     device_kv['header_protection_key'] = b64_to_hex(v_norm)
                 elif k_norm in INTERFACE_INT_KEYS:
                     uapi_key = INTERFACE_INT_KEYS[k_norm]
@@ -241,7 +247,12 @@ def parse_conf_file(conf_path):
                 elif k_norm in INTERFACE_STR_KEYS:
                     uapi_key = INTERFACE_STR_KEYS[k_norm]
                     if k_norm in ('i1', 'i2', 'i3', 'i4', 'i5'):
-                        v_norm = re.sub(r'<c(?:\s+[^>]*)?>', '', html.unescape(v_norm)).strip()
+                        v_norm = html.unescape(v_norm).strip()
+                        if UNSUPPORTED_CPS_C_TAG_RE.search(v_norm):
+                            raise ValueError(
+                                f"Unsupported CPS tag <c> in {uapi_key.upper()}: "
+                                "remove <c> to stay compatible with amneziawg-go"
+                            )
                     elif uapi_key in RANGE_DEVICE_KEYS:
                         v_norm = normalize_range(v_norm)
                     device_kv[uapi_key] = v_norm
@@ -257,29 +268,33 @@ def parse_conf_file(conf_path):
     for peer_kvs in peer_blocks:
         pubkey_hex = None
         psk_hex = ZERO_KEY_HEX
+        raw_endpoint = None
         endpoint = None
         keepalive = '0'
         allowed_ips = []
         for k_norm, v_norm in peer_kvs:
-            if k_norm in ('publickey', 'public_key'):
+            if k_norm == 'publickey':
                 pubkey_hex = b64_to_hex(v_norm)
-            elif k_norm in ('presharedkey', 'preshared_key'):
+            elif k_norm == 'presharedkey':
                 psk_hex = b64_to_hex(v_norm)
             elif k_norm == 'endpoint':
-                resolved = resolve_endpoint(v_norm)
-                if resolved:
-                    endpoint = resolved
-            elif k_norm in ('allowedips', 'allowed_ips', 'allowed_ip'):
+                raw_endpoint = v_norm
+                if resolve_endpoints:
+                    resolved = resolve_endpoint(v_norm)
+                    if resolved:
+                        endpoint = resolved
+            elif k_norm in ('allowedips', 'allowedip'):
                 for cidr in v_norm.split(','):
                     cidr = cidr.strip()
                     if cidr:
                         allowed_ips.append(normalize_cidr(cidr))
-            elif k_norm in ('persistentkeepalive', 'persistent_keepalive', 'persistent_keepalive_interval'):
+            elif k_norm in ('persistentkeepalive', 'persistentkeepaliveinterval'):
                 keepalive = normalize_range(v_norm)
 
         if pubkey_hex:
             peers[pubkey_hex] = {
                 'preshared_key': psk_hex,
+                'raw_endpoint': raw_endpoint,
                 'endpoint': endpoint,
                 'persistent_keepalive_interval': keepalive,
                 'allowed_ips': list(dict.fromkeys(allowed_ips)),
@@ -414,17 +429,80 @@ def build_diff_uapi(desired, current):
     return '\n'.join(uapi_lines) + '\n\n'
 
 
-def parse_conf_to_uapi(conf_path):
-    """Build a full-replace UAPI payload (used for testing or fresh device initialization)."""
-    desired = parse_conf_file(conf_path)
-    empty_current = {
-        'private_key': ZERO_KEY_HEX,
-        'device': {k: '__UNSET__' for k, _ in DEVICE_DEFAULTS},
-        'peers': {},
+def check_binary_health(bin_path=BIN_PATH):
+    """
+    Pre-flight check verifying the userspace amneziawg-go binary exists, is executable
+    on the host architecture, and contains AmneziaWG 3.1 UAPI support.
+    """
+    result = {
+        'status': 'ok',
+        'binary': bin_path,
+        'version': '',
+        'awg31_capable': False,
+        'message': '',
     }
-    desired_copy = dict(desired)
-    desired_copy['listen_port_explicit'] = True
-    return build_diff_uapi(desired_copy, empty_current)
+    if not os.path.isfile(bin_path):
+        result['status'] = 'missing'
+        result['message'] = (
+            f"Binary not found at {bin_path}. Download or compile the FreeBSD amneziawg-go "
+            "binary and install it with chmod 0755."
+        )
+        return result
+
+    if not os.access(bin_path, os.X_OK):
+        result['status'] = 'not_executable'
+        result['message'] = (
+            f"Binary at {bin_path} is not executable. Run: chmod 0755 {bin_path}"
+        )
+        return result
+
+    try:
+        sp = subprocess.run([bin_path, '--version'], capture_output=True, text=True, timeout=3.0)
+    except OSError as exc:
+        result['status'] = 'incompatible'
+        result['message'] = (
+            f"Failed to execute {bin_path} ({exc}). Verify the binary matches this "
+            "OPNsense FreeBSD CPU architecture (amd64 vs arm64)."
+        )
+        return result
+    except subprocess.TimeoutExpired:
+        result['status'] = 'incompatible'
+        result['message'] = f"Executing {bin_path} --version timed out."
+        return result
+
+    out = (sp.stdout or sp.stderr or '').strip()
+    first_line = out.splitlines()[0].strip() if out else ''
+    if sp.returncode != 0 or 'amneziawg-go' not in out.lower():
+        result['status'] = 'incompatible'
+        result['version'] = first_line
+        result['message'] = (
+            f"Unexpected output from {bin_path} --version (exit {sp.returncode}). "
+            "Ensure a valid AmneziaWG 3.1 amneziawg-go binary is installed."
+        )
+        return result
+
+    result['version'] = first_line
+    try:
+        with open(bin_path, 'rb') as fh:
+            raw_bin = fh.read()
+        awg31_ok = all(marker in raw_bin for marker in AWG31_REQUIRED_BINARY_MARKERS)
+    except OSError:
+        awg31_ok = False
+
+    result['awg31_capable'] = awg31_ok
+    if not awg31_ok:
+        result['status'] = 'outdated'
+        result['message'] = (
+            f"Binary at {bin_path} ({first_line}) lacks AmneziaWG 3.1 UAPI support "
+            "(missing header_protection_key / random_trailers / disable_cookies). "
+            "Upgrade to amneziawg-go v3.1+."
+        )
+    return result
+
+
+def cmd_health(bin_path=BIN_PATH):
+    print(ujson.dumps(check_binary_health(bin_path)))
+    return 0
 
 
 def cmd_syncconf(ifname, conf_path):
@@ -527,7 +605,7 @@ def cmd_showhandshake(target='all'):
 
 def main():
     if len(sys.argv) < 2:
-        sys.stderr.write("Usage: awg_uapi.py [syncconf|set|showconf|showhandshake] ...\n")
+        sys.stderr.write("Usage: awg_uapi.py [syncconf|set|showconf|showhandshake|health] ...\n")
         sys.exit(1)
 
     subcmd = sys.argv[1]
@@ -542,6 +620,8 @@ def main():
         elif subcmd == 'showhandshake':
             target = sys.argv[2] if len(sys.argv) > 2 else 'all'
             sys.exit(cmd_showhandshake(target))
+        elif subcmd == 'health':
+            sys.exit(cmd_health())
         else:
             sys.stderr.write(f"Unknown or incomplete command: {subcmd}\n")
             sys.exit(1)

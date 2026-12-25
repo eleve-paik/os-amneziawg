@@ -28,12 +28,11 @@ import binascii
 import ipaddress
 import os
 import re
-import shutil
 import socket
-import subprocess
 
 SOCKET_DIR = '/var/run/amneziawg'
 CONF_DIR = '/usr/local/etc/amneziawg'
+BIN_PATH = '/usr/local/bin/amneziawg-go'
 VALID_IFNAME_RE = re.compile(r'^awg[0-9]{1,4}$')
 ZERO_KEY_HEX = '0' * 64
 
@@ -115,13 +114,6 @@ def uapi_request(ifname, payload, timeout=5.0):
         return ''.join(chunks)
 
 
-def wg_bin():
-    for candidate in ('/usr/local/bin/awg', '/usr/bin/wg', '/usr/local/bin/wg'):
-        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
-    return shutil.which('awg') or shutil.which('wg')
-
-
 def x25519_base(scalar_bytes):
     """RFC 7748 pure-Python X25519 public key derivation from 32-byte private key."""
     P = (1 << 255) - 19
@@ -162,15 +154,23 @@ def x25519_base(scalar_bytes):
     return res.to_bytes(32, 'little')
 
 
+def x25519_public_from_private_bytes(raw_priv):
+    """Derive 32-byte X25519 public key in-process (OpenSSL via cryptography if available, else pure-Python RFC 7748)."""
+    if len(raw_priv) != 32:
+        raise ValueError(f"Invalid 32-byte private key length: {len(raw_priv)}")
+    try:
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+        return X25519PrivateKey.from_private_bytes(bytes(raw_priv)).public_key().public_bytes(
+            Encoding.Raw, PublicFormat.Raw
+        )
+    except Exception:
+        return x25519_base(raw_priv)
+
+
 def derive_pubkey_from_priv_hex(priv_hex):
-    binary = wg_bin()
-    if binary:
-        priv_b64 = hex_to_b64(priv_hex)
-        sp = subprocess.run([binary, 'pubkey'], input=priv_b64, capture_output=True, text=True)
-        if sp.returncode == 0 and sp.stdout.strip():
-            return sp.stdout.strip()
     try:
         raw_priv = binascii.unhexlify(priv_hex.strip())
-        return base64.b64encode(x25519_base(raw_priv)).decode('ascii')
+        return base64.b64encode(x25519_public_from_private_bytes(raw_priv)).decode('ascii')
     except Exception:
         return ''

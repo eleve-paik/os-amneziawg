@@ -47,6 +47,10 @@ class TestCryptoAndKeygen(unittest.TestCase):
         alice_priv = bytes.fromhex('77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a')
         alice_pub_expected = '8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a'
         self.assertEqual(awg_common.x25519_base(alice_priv).hex(), alice_pub_expected)
+        self.assertEqual(awg_common.x25519_public_from_private_bytes(alice_priv).hex(), alice_pub_expected)
+        expected_b64 = base64.b64encode(bytes.fromhex(alice_pub_expected)).decode('ascii')
+        self.assertEqual(awg_common.derive_pubkey_from_priv_hex(alice_priv.hex()), expected_b64)
+        self.assertFalse(hasattr(awg_common, 'wg_bin'))
 
     def test_keypair_and_obfuscation_generator(self):
         kp = gen_keypair.keypair()
@@ -273,6 +277,36 @@ DisableCookies = off
         )
         self.assertIsNone(diff)
 
+    def test_parse_conf_rejects_c_tag_and_preserves_raw_endpoint(self):
+        kp_srv = gen_keypair.keypair()
+        kp_peer = gen_keypair.keypair()
+        bad_conf = self._write_temp_conf(f"""[Interface]
+PrivateKey = {kp_srv['privkey']}
+I1 = <b 0xc000><c><r 32>
+""")
+        with self.assertRaises(ValueError):
+            awg_uapi.parse_conf_file(bad_conf)
+
+        good_conf = self._write_temp_conf(f"""[Interface]
+PrivateKey = {kp_srv['privkey']}
+Content_Padding_Addition = 16-96
+
+[Peer]
+PublicKey = {kp_peer['pubkey']}
+Endpoint = vpn.example.invalid:1234
+AllowedIPs = 10.10.10.2/32
+""")
+        parsed = awg_uapi.parse_conf_file(good_conf, resolve_endpoints=False)
+        self.assertEqual(parsed['device']['content_padding_addition'], '16-96')
+        peer = parsed['peers'][awg_common.b64_to_hex(kp_peer['pubkey'])]
+        self.assertEqual(peer['raw_endpoint'], 'vpn.example.invalid:1234')
+        self.assertIsNone(peer['endpoint'])
+
+    def test_binary_health_check_states(self):
+        missing = awg_uapi.check_binary_health(os.path.join(tempfile.gettempdir(), 'nonexistent-amneziawg-go-bin'))
+        self.assertEqual(missing['status'], 'missing')
+        self.assertFalse(missing['awg31_capable'])
+
 
 class TestShowAndReresolve(unittest.TestCase):
     def test_awg_show_parse_obfuscation(self):
@@ -311,6 +345,15 @@ errno=0
         self.assertTrue(reresolve_dns.is_hostname_endpoint('vpn.example.com:1234'))
         self.assertEqual(reresolve_dns.parse_range_hi('100-140', 120), 140)
         self.assertEqual(reresolve_dns.parse_range_hi('200', 120), 200)
+        self.assertEqual(
+            reresolve_dns.compute_stale_threshold({
+                'rekey_after_time': '100-140',
+                'keepalive_timeout': '9-14',
+                'rekey_timeout': '4-7',
+            }),
+            161,
+        )
+        self.assertEqual(reresolve_dns.compute_stale_threshold({}), 135)
 
 
 class TestPluginIntegrityAndSchemaContract(unittest.TestCase):
@@ -368,19 +411,39 @@ class TestPluginIntegrityAndSchemaContract(unittest.TestCase):
 
     def test_configd_actions_and_api_routes(self):
         actions_path = os.path.join(SRC_DIR, 'opnsense', 'service', 'conf', 'actions.d', 'actions_amneziawg.conf')
-        actions = set()
+        actions = {}
+        current_action = None
         with open(actions_path, encoding='utf-8') as fh:
             for line in fh:
-                m = re.match(r'^\[([a-zA-Z0-9_]+)\]$', line.strip())
+                s = line.strip()
+                m = re.match(r'^\[([a-zA-Z0-9_]+)\]$', s)
                 if m:
-                    actions.add(m.group(1))
-                m2 = re.match(r'^command:(\S+)$', line.strip())
+                    current_action = m.group(1)
+                    actions[current_action] = {}
+                    continue
+                if current_action and ':' in s:
+                    k, v = s.split(':', 1)
+                    actions[current_action][k.strip()] = v.strip()
+                m2 = re.match(r'^command:(\S+)$', s)
                 if m2:
                     rel = m2.group(1)[len('/usr/local/'):].replace('/', os.sep)
                     full = os.path.join(SRC_DIR, rel)
                     self.assertTrue(os.path.isfile(full), f'Missing script {full}')
                     with open(full, 'rb') as sfh:
                         self.assertTrue(sfh.read(2) == b'#!', f'Missing shebang in {full}')
+
+        for required in ('start', 'stop', 'restart', 'status', 'health', 'configure', 'show'):
+            self.assertIn(required, actions, f'Missing configd action [{required}]')
+        for svc_act in ('start', 'stop', 'restart', 'status', 'configure'):
+            self.assertIn('-a', actions[svc_act].get('parameters', ''), f'Action [{svc_act}] must pass -a')
+
+        # Verify read-only diagnostics ACL does NOT grant wildcard service control
+        acl_root = ET.parse(os.path.join(SRC_DIR, 'opnsense', 'mvc', 'app', 'models', 'OPNsense', 'Amneziawg', 'ACL', 'ACL.xml')).getroot()
+        diag_patterns = {p.text.strip() for p in acl_root.findall('./page-amneziawg-diagnostics/patterns/pattern')}
+        self.assertNotIn('api/amneziawg/service/*', diag_patterns)
+        self.assertIn('api/amneziawg/service/show', diag_patterns)
+        self.assertIn('api/amneziawg/service/status', diag_patterns)
+        self.assertIn('api/amneziawg/service/health', diag_patterns)
 
         # Verify every form field matches its model XML
         for form_name, prefix, xml_rel, xpath in [
@@ -434,52 +497,55 @@ class TestPluginIntegrityAndSchemaContract(unittest.TestCase):
         mk = build_pkg.parse_makefile(os.path.join(PLUGIN_DIR, 'Makefile'))
         rev = f"_{mk['PLUGIN_REVISION']}" if mk['PLUGIN_REVISION'] != '0' else ''
         ver = f"{mk['PLUGIN_VERSION']}{rev}"
-        build_pkg.build()
 
-        txz_path = os.path.join(ROOT_DIR, 'work', 'pkg', f"os-amneziawg-{ver}.txz")
-        self.assertTrue(os.path.isfile(txz_path))
-        with open(txz_path, 'rb') as fh:
-            txz_tar = lzma.decompress(fh.read())
+        with tempfile.TemporaryDirectory() as tmpdir:
+            build_pkg.build(output_dir=tmpdir)
 
-        try:
-            import zstandard
-            pkg_path = os.path.join(ROOT_DIR, 'work', 'pkg', f"os-amneziawg-{ver}.pkg")
-            self.assertTrue(os.path.isfile(pkg_path))
-            with open(pkg_path, 'rb') as fh:
-                pkg_tar = zstandard.ZstdDecompressor().decompress(fh.read())
-            self.assertEqual(pkg_tar, txz_tar)
-        except ImportError:
-            pass
+            txz_path = os.path.join(tmpdir, f"os-amneziawg-{ver}.txz")
+            self.assertTrue(os.path.isfile(txz_path))
+            with open(txz_path, 'rb') as fh:
+                txz_tar = lzma.decompress(fh.read())
 
-        expected_exec = {
-            '/usr/local/etc/rc.syshook.d/carp/20-amneziawg',
-            '/usr/local/opnsense/scripts/amneziawg/awg-service-control.php',
-            '/usr/local/opnsense/scripts/amneziawg/awg_show.py',
-            '/usr/local/opnsense/scripts/amneziawg/awg_uapi.py',
-            '/usr/local/opnsense/scripts/amneziawg/gen_keypair.py',
-            '/usr/local/opnsense/scripts/amneziawg/reresolve-dns.py',
-        }
-        with tarfile.open(fileobj=io.BytesIO(txz_tar), mode='r:') as tf:
-            members = tf.getmembers()
-            self.assertEqual(members[0].name, '+COMPACT_MANIFEST')
-            self.assertEqual(members[1].name, '+MANIFEST')
-            manifest = json.loads(tf.extractfile('+MANIFEST').read().decode('utf-8'))
-            self.assertEqual(manifest['version'], ver)
-            self.assertIn('pre-deinstall', manifest['scripts'])
-            self.assertIn('awg-service-control.php -a stop', manifest['scripts']['pre-deinstall'])
-            self.assertIn('chmod 0750 /usr/local/etc/amneziawg', manifest['scripts']['post-install'])
+            try:
+                import zstandard
+                pkg_path = os.path.join(tmpdir, f"os-amneziawg-{ver}.pkg")
+                self.assertTrue(os.path.isfile(pkg_path))
+                with open(pkg_path, 'rb') as fh:
+                    pkg_tar = zstandard.ZstdDecompressor().decompress(fh.read())
+                self.assertEqual(pkg_tar, txz_tar)
+            except ImportError:
+                pass
 
-            actual_exec = set()
-            for m in members[2:]:
-                data = tf.extractfile(m).read()
-                self.assertNotIn(b'\r\n', data, f'CRLF in {m.name}')
-                self.assertEqual((m.uname, m.gname), ('root', 'wheel'))
-                self.assertEqual(manifest['files'][m.name], '1$' + hashlib.sha256(data).hexdigest())
-                if m.mode == 0o755:
-                    actual_exec.add(m.name)
-                else:
-                    self.assertEqual(m.mode, 0o644, f'Unexpected mode on {m.name}')
-            self.assertEqual(actual_exec, expected_exec)
+            expected_exec = {
+                '/usr/local/etc/rc.syshook.d/carp/20-amneziawg',
+                '/usr/local/opnsense/scripts/amneziawg/awg-service-control.php',
+                '/usr/local/opnsense/scripts/amneziawg/awg_show.py',
+                '/usr/local/opnsense/scripts/amneziawg/awg_uapi.py',
+                '/usr/local/opnsense/scripts/amneziawg/gen_keypair.py',
+                '/usr/local/opnsense/scripts/amneziawg/reresolve-dns.py',
+            }
+            with tarfile.open(fileobj=io.BytesIO(txz_tar), mode='r:') as tf:
+                members = tf.getmembers()
+                self.assertEqual(members[0].name, '+COMPACT_MANIFEST')
+                self.assertEqual(members[1].name, '+MANIFEST')
+                manifest = json.loads(tf.extractfile('+MANIFEST').read().decode('utf-8'))
+                self.assertEqual(manifest['version'], ver)
+                self.assertEqual(manifest['annotations']['product_arch'], 'noarch')
+                self.assertIn('pre-deinstall', manifest['scripts'])
+                self.assertIn('awg-service-control.php -a stop', manifest['scripts']['pre-deinstall'])
+                self.assertIn('chmod 0750 /usr/local/etc/amneziawg', manifest['scripts']['post-install'])
+
+                actual_exec = set()
+                for m in members[2:]:
+                    data = tf.extractfile(m).read()
+                    self.assertNotIn(b'\r\n', data, f'CRLF in {m.name}')
+                    self.assertEqual((m.uname, m.gname), ('root', 'wheel'))
+                    self.assertEqual(manifest['files'][m.name], '1$' + hashlib.sha256(data).hexdigest())
+                    if m.mode == 0o755:
+                        actual_exec.add(m.name)
+                    else:
+                        self.assertEqual(m.mode, 0o644, f'Unexpected mode on {m.name}')
+                self.assertEqual(actual_exec, expected_exec)
 
 
 if __name__ == '__main__':

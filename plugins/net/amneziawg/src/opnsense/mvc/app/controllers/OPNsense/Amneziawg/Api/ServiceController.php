@@ -64,6 +64,26 @@ class ServiceController extends ApiMutableServiceControllerBase
     }
 
     /**
+     * Pre-flight check for /usr/local/bin/amneziawg-go binary presence, arch, and AWG 3.1 capability
+     * @return array
+     */
+    public function healthAction()
+    {
+        $raw = (new Backend())->configdRun('amneziawg health');
+        $payload = json_decode((string)$raw, true);
+        if (!is_array($payload) || empty($payload['status'])) {
+            return [
+                'status' => 'error',
+                'binary' => '/usr/local/bin/amneziawg-go',
+                'version' => '',
+                'awg31_capable' => false,
+                'message' => gettext('Unable to verify amneziawg-go binary health via configd.'),
+            ];
+        }
+        return $payload;
+    }
+
+    /**
      * awg show all dump output
      * @return array
      */

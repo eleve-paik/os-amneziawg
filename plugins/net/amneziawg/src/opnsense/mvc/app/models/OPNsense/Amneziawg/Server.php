@@ -317,6 +317,27 @@ class Server extends BaseModel
                 }
             }
 
+            // 2b. When RandomTrailers is enabled with ranged H1-H3 headers, unequal S1-S4 causes
+            // DeterminePacketTypeAndPadding() to misclassify encrypted transport packets as handshakes
+            if ((string)$server->random_trailers === '1') {
+                $hasRangedHandshakeHeader = false;
+                foreach (['h1', 'h2', 'h3'] as $hh) {
+                    if (isset($parsedHeaders[$hh]) && $parsedHeaders[$hh][1] > $parsedHeaders[$hh][0]) {
+                        $hasRangedHandshakeHeader = true;
+                        break;
+                    }
+                }
+                $sMismatch = ($s1Val !== $s2Val) || ($s2Val !== $s3Val) || ($s3Val !== $s4Val);
+                if ($sMismatch && $hasRangedHandshakeHeader) {
+                    $messages->appendMessage(
+                        new Message(
+                            gettext('S1, S2, S3, and S4 must be identical when Random Trailers is enabled with ranged H1-H3 headers to prevent random transport packet misidentification and drops.'),
+                            $ref . '.s4'
+                        )
+                    );
+                }
+            }
+
             // 3. Validate AmneziaWG 3.1 HeaderProtectionKey & S1-S4 >= 12 requirement
             $hpk = trim((string)$server->header_protection_key);
             if ($hpk !== '') {
@@ -374,39 +395,55 @@ class Server extends BaseModel
                 }
             }
 
-            // Check RejectAfterTime > KeepaliveTimeout + RekeyTimeout (including when defaults are used)
+            // Check RejectAfterTime > KeepaliveTimeout + RekeyTimeout and > RekeyAfterTime + KeepaliveTimeout + RekeyTimeout
+            $rekeyHi = $parsedTimings['rekey_after_time'][1] ?? 120;
             $rejectLo = $parsedTimings['reject_after_time'][0] ?? 180;
             $keepaliveLo = $parsedTimings['keepalive_timeout'][0] ?? 10;
             $rekeyTimeoutLo = $parsedTimings['rekey_timeout'][0] ?? 5;
             if (
-                (
-                    isset($parsedTimings['reject_after_time']) ||
-                    isset($parsedTimings['keepalive_timeout']) ||
-                    isset($parsedTimings['rekey_timeout'])
-                ) &&
-                $rejectLo <= ($keepaliveLo + $rekeyTimeoutLo)
+                isset($parsedTimings['rekey_after_time']) ||
+                isset($parsedTimings['reject_after_time']) ||
+                isset($parsedTimings['keepalive_timeout']) ||
+                isset($parsedTimings['rekey_timeout'])
             ) {
                 $targetField = isset($parsedTimings['reject_after_time'])
                     ? 'reject_after_time'
-                    : (isset($parsedTimings['keepalive_timeout']) ? 'keepalive_timeout' : 'rekey_timeout');
-                $messages->appendMessage(
-                    new Message(
-                        gettext('RejectAfterTime must be greater than KeepaliveTimeout + RekeyTimeout.'),
-                        $ref . '.' . $targetField
-                    )
-                );
+                    : (isset($parsedTimings['rekey_after_time'])
+                        ? 'rekey_after_time'
+                        : (isset($parsedTimings['keepalive_timeout']) ? 'keepalive_timeout' : 'rekey_timeout'));
+                if ($rejectLo <= ($keepaliveLo + $rekeyTimeoutLo)) {
+                    $messages->appendMessage(
+                        new Message(
+                            gettext('RejectAfterTime must be greater than KeepaliveTimeout + RekeyTimeout.'),
+                            $ref . '.' . $targetField
+                        )
+                    );
+                } elseif ($rejectLo <= ($rekeyHi + $keepaliveLo + $rekeyTimeoutLo)) {
+                    $messages->appendMessage(
+                        new Message(
+                            gettext('RejectAfterTime lower bound must exceed RekeyAfterTime upper bound + KeepaliveTimeout + RekeyTimeout so sessions rekey before expiring.'),
+                            $ref . '.' . $targetField
+                        )
+                    );
+                }
             }
 
-            // 5. Validate CPS signature packets I1-I5
+            // 5. Validate CPS signature packets I1-I5 (pure read-only validation, no model mutation)
             foreach (['i1', 'i2', 'i3', 'i4', 'i5'] as $iField) {
                 $rawSpec = (string)$server->$iField;
-                if (str_contains($rawSpec, '&lt;') || str_contains($rawSpec, '&gt;')) {
-                    $rawSpec = html_entity_decode($rawSpec, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                    $server->$iField = $rawSpec;
-                }
                 if ($rawSpec !== '') {
                     $cpsBytes = 0;
-                    if (str_contains($rawSpec, '<c>') || str_contains($rawSpec, '<c ')) {
+                    if (str_contains($rawSpec, '&lt;') || str_contains($rawSpec, '&gt;')) {
+                        $messages->appendMessage(
+                            new Message(
+                                sprintf(
+                                    gettext('CPS packet %s contains HTML-encoded brackets (&lt;/&gt;). Use raw angle brackets: <b 0x...>, <t>, <r N>, <rc N>, <rd N>.'),
+                                    strtoupper($iField)
+                                ),
+                                $ref . '.' . $iField
+                            )
+                        );
+                    } elseif (str_contains($rawSpec, '<c>') || str_contains($rawSpec, '<c ')) {
                         $messages->appendMessage(
                             new Message(
                                 sprintf(
