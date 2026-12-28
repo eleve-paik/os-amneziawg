@@ -96,11 +96,39 @@ function awg_delete_tracked_routes($ifname, array $routes)
         list($proto, $dest, $kind) = $parts;
         if ($kind === 'gw') {
             $ipprefix = $proto === 'inet' ? '-4' : '-6';
-            mwexecf('/sbin/route -q -n delete %s %s -iface %s', [$ipprefix, $dest, $ifname]);
+            mwexecfm('/sbin/route -q -n delete %s %s -iface %s', [$ipprefix, $dest, $ifname]);
         } elseif ($proto === 'inet' || $proto === 'inet6') {
-            mwexecf('/sbin/route -q -n delete -%s %s -interface %s', [$proto, $dest, $ifname]);
+            mwexecfm('/sbin/route -q -n delete -%s %s -interface %s', [$proto, $dest, $ifname]);
         }
     }
+}
+
+/**
+ * Verify that the amneziawg-go daemon PID actually bound its configured UDP listen port.
+ * Catches asynchronous bind failures (e.g. external port collision with wg0/OpenVPN/Unbound)
+ * after ifconfig up triggers upLocked() in amneziawg-go.
+ */
+function awg_verify_udp_bind($pid_path, $port)
+{
+    $port = (int)$port;
+    if ($port <= 0 || !file_exists($pid_path)) {
+        return true;
+    }
+    $pid = trim((string)@file_get_contents($pid_path));
+    if (!ctype_digit($pid)) {
+        return false;
+    }
+    for ($i = 0; $i < 6; $i++) {
+        $out = [];
+        @exec(sprintf('/usr/bin/sockstat -46l -p %d -P udp 2>/dev/null', $port), $out);
+        foreach ($out as $line) {
+            if (preg_match('/^\S+\s+\S+\s+' . preg_quote($pid, '/') . '\s+/', $line) === 1) {
+                return true;
+            }
+        }
+        usleep(50000);
+    }
+    return false;
 }
 
 /**
@@ -211,6 +239,18 @@ function awg_start($server, $fhandle, $ifcfgflag = 'up', $reload = false)
     }
 
     mwexecf('/sbin/ifconfig %s %s', [$ifname, $ifcfgflag]);
+
+    $listen_port = trim((string)$server->port);
+    if ($ifcfgflag === 'up' && $listen_port !== '' && !awg_verify_udp_bind((string)$server->pidFilename, $listen_port)) {
+        syslog(
+            LOG_ERR,
+            "amneziawg instance {$server->name} ({$ifname}) failed to bind UDP port {$listen_port} " .
+            "(port may already be in use by another service); stopping instance"
+        );
+        awg_stop($server);
+        clear_stat_handle($fhandle);
+        return;
+    }
 
     fseek($fhandle, 0);
     ftruncate($fhandle, 0);
@@ -429,13 +469,12 @@ if (isset($opts['h']) || empty($args) || !in_array($args[0], ['start', 'stop', '
                                 $reload = true;
                                 $recreated_any = true;
                             } elseif ($stat_hash['interface'] != awg_reconfigure_hash($node)) {
-                                syslog(
-                                    LOG_NOTICE,
-                                    "amneziawg instance {$node->name} ({$ifname}) " .
-                                    "can not reconfigure without stopping it first."
-                                );
-
                                 if (!empty($ifdetails[$ifname])) {
+                                    syslog(
+                                        LOG_NOTICE,
+                                        "amneziawg instance {$node->name} ({$ifname}) " .
+                                        "interface settings changed; flushing addresses for reload."
+                                    );
                                     interfaces_addresses_flush($ifname, 4, $ifdetails);
                                     interfaces_addresses_flush($ifname, 6, $ifdetails);
                                 }

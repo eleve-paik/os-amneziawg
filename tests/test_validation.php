@@ -301,6 +301,30 @@ namespace {
     assertTrue(isset($errs['clients.client.peer-uuid.keepalive']), 'inverted client keepalive range rejected');
     assertTrue(isset($errs['clients.client.peer-uuid.psk']), 'invalid client PSK rejected');
 
+    $cmdl = makeClientModel(['keepalive' => '15-abc']);
+    $errs = $cmdl->performValidation(true)->byField();
+    assertTrue(isset($errs['clients.client.peer-uuid.keepalive']), 'non-numeric upper bound keepalive 15-abc rejected');
+
+    $cmdl = makeClientModel(['keepalive' => '15-20-30']);
+    $errs = $cmdl->performValidation(true)->byField();
+    assertTrue(isset($errs['clients.client.peer-uuid.keepalive']), '3-part keepalive 15-20-30 rejected');
+
+    // 11. Duplicate ListenPort across enabled instances rejected, disabled duplicate allowed
+    $n1 = new StubNode('servers.server.u1', [
+        'enabled' => '1', 'port' => '51860', 'mtu' => '1280', 'privkey' => validKey32(), 'pubkey' => validKey32(),
+    ], false);
+    $n2 = new StubNode('servers.server.u2', [
+        'enabled' => '1', 'port' => '51860', 'mtu' => '1280', 'privkey' => validKey32(), 'pubkey' => validKey32(),
+    ], true);
+    $dupMdl = new \OPNsense\Amneziawg\Server();
+    $dupMdl->servers = (object)['server' => new StubList(['u1' => $n1, 'u2' => $n2])];
+    $errs = $dupMdl->performValidation(false)->byField();
+    assertTrue(isset($errs['servers.server.u2.port']), 'duplicate ListenPort across enabled instances rejected even on partial validation');
+
+    $n2->enabled = '0';
+    $errs = $dupMdl->performValidation(true)->byField();
+    assertTrue(!isset($errs['servers.server.u2.port']), 'duplicate ListenPort on disabled instance allowed');
+
     echo "\nRan " . ($passed + $failed) . " PHP validation tests: {$passed} passed, {$failed} failed.\n";
     exit($failed > 0 ? 1 : 0);
 }

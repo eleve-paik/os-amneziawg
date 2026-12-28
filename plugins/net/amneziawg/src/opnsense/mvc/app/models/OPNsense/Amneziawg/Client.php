@@ -70,9 +70,16 @@ class Client extends BaseModel
             $ka = trim((string)$client->keepalive);
             if ($ka !== '') {
                 $parts = explode('-', $ka);
-                $lo = isset($parts[0]) && ctype_digit($parts[0]) ? (int)$parts[0] : -1;
-                $hi = count($parts) === 2 && ctype_digit($parts[1]) ? (int)$parts[1] : $lo;
-                if ($lo < 1 || $hi < $lo || $hi > 65535) {
+                $valid = false;
+                if (count($parts) === 1 && ctype_digit($parts[0])) {
+                    $lo = (int)$parts[0];
+                    $valid = ($lo >= 1 && $lo <= 65535);
+                } elseif (count($parts) === 2 && ctype_digit($parts[0]) && ctype_digit($parts[1])) {
+                    $lo = (int)$parts[0];
+                    $hi = (int)$parts[1];
+                    $valid = ($lo >= 1 && $hi >= $lo && $hi <= 65535);
+                }
+                if (!$valid) {
                     $messages->appendMessage(
                         new Message(
                             gettext('Persistent keepalive must be between 1 and 65535 or a valid lo-hi range (lo <= hi).'),

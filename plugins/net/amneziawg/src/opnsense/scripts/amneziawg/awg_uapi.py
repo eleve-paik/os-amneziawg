@@ -33,6 +33,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 
 try:
     import ujson
@@ -147,7 +148,7 @@ def validate_conf_path(conf_path):
     return real_conf
 
 
-def resolve_endpoint(ep):
+def resolve_endpoint(ep, timeout=3.0):
     ep = ep.strip()
     if not ep:
         return None
@@ -185,16 +186,30 @@ def resolve_endpoint(ep):
     except ValueError:
         pass
 
-    try:
-        infos = socket.getaddrinfo(host, port_num, socket.AF_UNSPEC, socket.SOCK_DGRAM)
-        if infos:
-            family, _, _, _, sockaddr = infos[0]
-            ip = sockaddr[0]
-            if family == socket.AF_INET6:
-                return f"[{ip}]:{port_num}"
-            return f"{ip}:{port_num}"
-    except Exception as exc:
-        sys.stderr.write(f"awg_uapi warning: unable to resolve endpoint {ep}: {exc}\n")
+    result_box = {}
+
+    def _lookup():
+        try:
+            result_box['infos'] = socket.getaddrinfo(host, port_num, socket.AF_UNSPEC, socket.SOCK_DGRAM)
+        except Exception as exc:
+            result_box['error'] = exc
+
+    worker = threading.Thread(target=_lookup, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        sys.stderr.write(f"awg_uapi warning: DNS resolution timed out after {timeout}s for endpoint {ep}\n")
+        return None
+    if 'error' in result_box:
+        sys.stderr.write(f"awg_uapi warning: unable to resolve endpoint {ep}: {result_box['error']}\n")
+        return None
+    infos = result_box.get('infos')
+    if infos:
+        family, _, _, _, sockaddr = infos[0]
+        ip = sockaddr[0]
+        if family == socket.AF_INET6:
+            return f"[{ip}]:{port_num}"
+        return f"{ip}:{port_num}"
     return None
 
 
@@ -523,38 +538,6 @@ def cmd_syncconf(ifname, conf_path):
     return 0
 
 
-def cmd_set_peer(args):
-    if len(args) < 3 or args[1] != 'peer':
-        sys.stderr.write("Usage: awg_uapi.py set <ifname> peer <pubkey> [endpoint <ep>] [allowed-ips <ips>]\n")
-        return 1
-    ifname = args[0]
-    pubkey_hex = b64_to_hex(args[2])
-    uapi_lines = ['set=1', f"public_key={pubkey_hex}"]
-
-    idx = 3
-    while idx < len(args):
-        key = args[idx]
-        if key == 'endpoint' and idx + 1 < len(args):
-            resolved = resolve_endpoint(args[idx + 1])
-            if resolved:
-                uapi_lines.append(f"endpoint={resolved}")
-            idx += 2
-        elif key == 'allowed-ips' and idx + 1 < len(args):
-            uapi_lines.append('replace_allowed_ips=true')
-            for cidr in args[idx + 1].split(','):
-                cidr = cidr.strip()
-                if cidr:
-                    uapi_lines.append(f"allowed_ip={cidr}")
-            idx += 2
-        else:
-            idx += 1
-
-    if len(uapi_lines) == 2:
-        return 0
-    resp = uapi_request(ifname, '\n'.join(uapi_lines) + '\n\n')
-    return 0 if uapi_is_ok(resp) else 1
-
-
 def list_interfaces(target='all'):
     if target and target != 'all':
         return [target]
@@ -605,15 +588,13 @@ def cmd_showhandshake(target='all'):
 
 def main():
     if len(sys.argv) < 2:
-        sys.stderr.write("Usage: awg_uapi.py [syncconf|set|showconf|showhandshake|health] ...\n")
+        sys.stderr.write("Usage: awg_uapi.py [syncconf|showconf|showhandshake|health] ...\n")
         sys.exit(1)
 
     subcmd = sys.argv[1]
     try:
         if subcmd == 'syncconf' and len(sys.argv) >= 4:
             sys.exit(cmd_syncconf(sys.argv[2], sys.argv[3]))
-        elif subcmd == 'set' and len(sys.argv) >= 5:
-            sys.exit(cmd_set_peer(sys.argv[2:]))
         elif subcmd == 'showconf':
             target = sys.argv[2] if len(sys.argv) > 2 else 'all'
             sys.exit(cmd_showconf(target))

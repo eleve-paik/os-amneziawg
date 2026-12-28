@@ -150,12 +150,37 @@ class Server extends BaseModel
     {
         $messages = parent::performValidation($validateFullModel);
 
-        foreach ($this->servers->server->iterateItems() as $server) {
+        // Pre-collect listen ports across all enabled instances to catch cross-instance collisions
+        $enabledPorts = [];
+        foreach ($this->servers->server->iterateItems() as $key => $srv) {
+            if ((string)$srv->enabled === '1') {
+                $p = trim((string)$srv->port);
+                if ($p !== '') {
+                    $enabledPorts[$p][] = $key;
+                }
+            }
+        }
+
+        foreach ($this->servers->server->iterateItems() as $key => $server) {
             if (!$validateFullModel && !$server->isFieldChanged()) {
                 continue;
             }
             $ref = $server->__reference;
             $effectiveMtu = (string)$server->mtu !== '' ? (int)(string)$server->mtu : 1420;
+
+            // -1. Reject duplicate ListenPort across enabled instances (prevents silent async UDP bind failure)
+            $portStr = trim((string)$server->port);
+            if ((string)$server->enabled === '1' && $portStr !== '' && isset($enabledPorts[$portStr]) && count($enabledPorts[$portStr]) > 1) {
+                $messages->appendMessage(
+                    new Message(
+                        sprintf(
+                            gettext('Listen port %s is already used by another enabled AmneziaWG instance.'),
+                            $portStr
+                        ),
+                        $ref . '.port'
+                    )
+                );
+            }
 
             // 0. Validate 32-byte Curve25519 keys (prevent broken syncconf on truncated Base64)
             $privkey = trim((string)$server->privkey);

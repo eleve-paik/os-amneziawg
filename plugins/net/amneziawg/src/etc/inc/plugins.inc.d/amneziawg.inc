@@ -131,7 +131,7 @@ function amneziawg_ensure_device($ifname, $debug = false)
     }
 
     if (!is_dir($run_dir)) {
-        @mkdir($run_dir, 0755, true);
+        @mkdir($run_dir, 0750, true);
     }
 
     /* Scrub any stale process, socket, or zombie TUN interface before starting fresh */

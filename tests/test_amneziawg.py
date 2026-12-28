@@ -307,6 +307,24 @@ AllowedIPs = 10.10.10.2/32
         self.assertEqual(missing['status'], 'missing')
         self.assertFalse(missing['awg31_capable'])
 
+    def test_resolve_endpoint_timeout_and_no_dead_cmd_set_peer(self):
+        import socket
+        import time
+        from unittest import mock
+
+        self.assertFalse(hasattr(awg_uapi, 'cmd_set_peer'))
+
+        def slow_getaddrinfo(*_args, **_kwargs):
+            time.sleep(2.0)
+            return []
+
+        t0 = time.monotonic()
+        with mock.patch.object(socket, 'getaddrinfo', side_effect=slow_getaddrinfo):
+            res = awg_uapi.resolve_endpoint('slow.example.invalid:1234', timeout=0.15)
+        elapsed = time.monotonic() - t0
+        self.assertIsNone(res)
+        self.assertLess(elapsed, 1.0)
+
 
 class TestShowAndReresolve(unittest.TestCase):
     def test_awg_show_parse_obfuscation(self):

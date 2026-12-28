@@ -79,70 +79,92 @@ class ClientController extends ApiMutableModelControllerBase
         return $this->getBase('client', 'clients.client', $uuid);
     }
 
+    /**
+     * Auto-append CIDR netmask (/32 for IPv4, /128 for IPv6) when omitted in tunneladdress
+     */
+    private function normalizeTunnelAddressOverlay(array $postData): ?array
+    {
+        if (empty($postData['tunneladdress'])) {
+            return null;
+        }
+        $addrs = [];
+        foreach (explode(',', (string)$postData['tunneladdress']) as $raw_ip) {
+            $raw_ip = trim($raw_ip);
+            if ($raw_ip !== '') {
+                if (!str_contains($raw_ip, '/')) {
+                    $raw_ip .= str_contains($raw_ip, ':') ? '/128' : '/32';
+                }
+                $addrs[] = $raw_ip;
+            }
+        }
+        return ['tunneladdress' => implode(',', $addrs)];
+    }
+
+    /**
+     * Synchronize peer UUID membership across Server instances after a successful Client mutation
+     */
+    private function syncServerPeers(string $uuid, array $targetServers): void
+    {
+        Config::getInstance()->lock();
+        $mdl = new Server();
+        $changed = false;
+        foreach ($mdl->servers->server->iterateItems() as $key => $node) {
+            $peers = array_filter(explode(',', (string)$node->peers));
+            if (in_array($uuid, $peers) && !in_array($key, $targetServers)) {
+                $node->peers = implode(',', array_diff($peers, [$uuid]));
+                $changed = true;
+            } elseif (!in_array($uuid, $peers) && in_array($key, $targetServers)) {
+                $node->peers = implode(',', array_merge($peers, [$uuid]));
+                $changed = true;
+            }
+        }
+        if ($changed) {
+            $mdl->serializeToConfig(false, true);
+            Config::getInstance()->save();
+        }
+    }
+
     public function addClientAction()
     {
-        return $this->setClientAction(null);
+        $postData = $this->request->getPost(static::$internalModelName);
+        $overlay = is_array($postData) ? $this->normalizeTunnelAddressOverlay($postData) : null;
+        $result = $this->addBase('client', 'clients.client', $overlay);
+        if (
+            ($result['result'] ?? '') === 'saved' &&
+            !empty($result['uuid']) &&
+            is_array($postData) &&
+            array_key_exists('servers', $postData)
+        ) {
+            $servers = array_filter(explode(',', (string)$postData['servers']));
+            $this->syncServerPeers($result['uuid'], $servers);
+        }
+        return $result;
     }
 
     public function delClientAction($uuid)
     {
-        if ($this->request->isPost()) {
-            Config::getInstance()->lock();
-            $mdl = new Server();
-            foreach ($mdl->servers->server->iterateItems() as $key => $node) {
-                $peers = array_filter(explode(',', (string)$node->peers));
-                if (in_array($uuid, $peers)) {
-                    $node->peers = implode(',', array_diff($peers, [$uuid]));
-                }
-            }
-            $mdl->serializeToConfig(false, true);
+        $result = $this->delBase('clients.client', $uuid);
+        if (($result['result'] ?? '') === 'deleted') {
+            $this->syncServerPeers($uuid, []);
         }
-        return $this->delBase('clients.client', $uuid);
+        return $result;
     }
 
     public function setClientAction($uuid)
     {
-        $add_uuid = null;
-        if (!empty($this->request->getPost(static::$internalModelName)) && $this->request->isPost()) {
-            $servers = [];
-            if (!empty($this->request->getPost(static::$internalModelName)['servers'])) {
-                $servers = explode(',', $this->request->getPost(static::$internalModelName)['servers']);
-            }
-            Config::getInstance()->lock();
-            $mdl = new Server();
-            if (empty($uuid)) {
-                $uuid = $mdl->servers->generateUUID();
-                $add_uuid = $uuid;
-            }
-            foreach ($mdl->servers->server->iterateItems() as $key => $node) {
-                $peers = array_filter(explode(',', (string)$node->peers));
-                if (in_array($uuid, $peers) && !in_array($key, $servers)) {
-                    $node->peers = implode(',', array_diff($peers, [$uuid]));
-                } elseif (!in_array($uuid, $peers) && in_array($key, $servers)) {
-                    $node->peers = implode(',', array_merge($peers, [$uuid]));
-                }
-            }
-            $mdl->serializeToConfig(false, true);
-
-            // Auto-append CIDR netmask (/32 for IPv4, /128 for IPv6) if user omitted it
-            $postData = $this->request->getPost(static::$internalModelName);
-            if (!empty($postData['tunneladdress'])) {
-                $addrs = [];
-                foreach (explode(',', $postData['tunneladdress']) as $raw_ip) {
-                    $raw_ip = trim($raw_ip);
-                    if ($raw_ip !== '') {
-                        if (!str_contains($raw_ip, '/')) {
-                            $raw_ip .= str_contains($raw_ip, ':') ? '/128' : '/32';
-                        }
-                        $addrs[] = $raw_ip;
-                    }
-                }
-                $_POST[static::$internalModelName]['tunneladdress'] = implode(',', $addrs);
-            }
+        if (empty($uuid)) {
+            return $this->addClientAction();
         }
-        $result = $this->setBase('client', 'clients.client', $uuid);
-        if (!empty($add_uuid) && $result['result'] == 'saved') {
-            $result['uuid'] = $add_uuid;
+        $postData = $this->request->getPost(static::$internalModelName);
+        $overlay = is_array($postData) ? $this->normalizeTunnelAddressOverlay($postData) : null;
+        $result = $this->setBase('client', 'clients.client', $uuid, $overlay);
+        if (
+            ($result['result'] ?? '') === 'saved' &&
+            is_array($postData) &&
+            array_key_exists('servers', $postData)
+        ) {
+            $servers = array_filter(explode(',', (string)$postData['servers']));
+            $this->syncServerPeers($uuid, $servers);
         }
         return $result;
     }
@@ -159,41 +181,16 @@ class ClientController extends ApiMutableModelControllerBase
 
     public function addClientBuilderAction()
     {
-        $uuid = null;
-        if ($this->request->isPost() && !empty($this->request->getPost('configbuilder'))) {
-            Config::getInstance()->lock();
-            $mdl = new Server();
-            $uuid = $this->getModel()->clients->generateUUID();
-            $server = $this->request->getPost('configbuilder')['server'] ?? null;
+        $postData = $this->request->getPost('configbuilder');
+        $overlay = is_array($postData) ? $this->normalizeTunnelAddressOverlay($postData) : null;
+        $result = $this->addBase('configbuilder', 'clients.client', $overlay);
+        if (($result['result'] ?? '') === 'saved' && !empty($result['uuid'])) {
+            $server = is_array($postData) ? ($postData['server'] ?? null) : null;
             if (!empty($server)) {
-                foreach ($mdl->servers->server->iterateItems() as $key => $node) {
-                    if ($key == $server) {
-                        $peers = array_filter(explode(',', (string)$node->peers));
-                        $node->peers = implode(',', array_merge($peers, [$uuid]));
-                        break;
-                    }
-                }
-                $mdl->serializeToConfig(false, true);
-            }
-
-            // Auto-append CIDR netmask (/32 for IPv4, /128 for IPv6) if user omitted it
-            $postData = $this->request->getPost('configbuilder');
-            if (!empty($postData['tunneladdress'])) {
-                $addrs = [];
-                foreach (explode(',', $postData['tunneladdress']) as $raw_ip) {
-                    $raw_ip = trim($raw_ip);
-                    if ($raw_ip !== '') {
-                        if (!str_contains($raw_ip, '/')) {
-                            $raw_ip .= str_contains($raw_ip, ':') ? '/128' : '/32';
-                        }
-                        $addrs[] = $raw_ip;
-                    }
-                }
-                $_POST['configbuilder']['tunneladdress'] = implode(',', $addrs);
+                $this->syncServerPeers($result['uuid'], [$server]);
             }
         }
-
-        return $this->setBase('configbuilder', 'clients.client', $uuid);
+        return $result;
     }
 
     public function getServerInfoAction($uuid = null)
@@ -259,12 +256,19 @@ class ClientController extends ApiMutableModelControllerBase
                         }
                     }
                     $tunneladdress = [];
-                    foreach ($subnets as $cidr) {
+                    foreach ($subnets as $proto => $cidr) {
                         $cidr = trim($cidr);
                         if (!str_contains($cidr, '/')) {
                             continue;
                         }
+                        $prefixLen = (int)explode('/', $cidr, 2)[1];
+                        // Skip IPv6 subnet-router anycast (::) for prefixes shorter than /127
+                        $skipFirst = ($proto === 'inet6' && $prefixLen < 127);
                         foreach (Util::cidrRangeIterator($cidr) as $addr) {
+                            if ($skipFirst) {
+                                $skipFirst = false;
+                                continue;
+                            }
                             if (!in_array($addr, $used_addresses)) {
                                 $netmask = str_contains($addr, ':') ? '128' : '32';
                                 $tunneladdress[] = $addr . '/' . $netmask;

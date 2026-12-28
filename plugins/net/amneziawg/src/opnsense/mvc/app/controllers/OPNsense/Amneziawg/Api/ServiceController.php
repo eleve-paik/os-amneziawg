@@ -138,14 +138,14 @@ class ServiceController extends ApiMutableServiceControllerBase
             }
 
             $threshold = $online_thresholds[$record['if']] ?? 300;
-            if ($record['type'] === 'peer' && !is_null($record['latest-handshake-age'])) {
-                if ($record['latest-handshake-age'] <= $threshold) {
-                    $record['peer-status'] = 'online';
+            if ($record['type'] === 'peer') {
+                if (!is_null($record['latest-handshake-age'])) {
+                    $record['peer-status'] = $record['latest-handshake-age'] <= $threshold ? 'online' : 'stale';
                 } else {
-                    $record['peer-status'] = 'stale';
+                    $record['peer-status'] = 'offline';
                 }
             } else {
-                $record['peer-status'] = 'offline';
+                $record['peer-status'] = null;
             }
 
             $record['ifname'] = $ifnames[$record['if']] ?? $record['if'];
