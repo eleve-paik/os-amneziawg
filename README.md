@@ -104,7 +104,7 @@ AmneziaWG operates via a userspace TUN driver on FreeBSD. The compiled `amneziaw
 #### Option A: Download Pre-built Binary from GitHub Releases (Fastest)
 Download `amneziawg-go-freebsd-amd64` (or `arm64`) directly from the [GitHub Releases](https://github.com/eleve-paik/os-amneziawg/releases) page, verify against `SHA256SUMS`, and install on OPNsense:
 ```sh
-fetch -o /usr/local/bin/amneziawg-go https://github.com/eleve-paik/os-amneziawg/releases/download/3.1.0_5/amneziawg-go-freebsd-amd64
+fetch -o /usr/local/bin/amneziawg-go https://github.com/eleve-paik/os-amneziawg/releases/download/3.1.0_6/amneziawg-go-freebsd-amd64
 chmod 0755 /usr/local/bin/amneziawg-go
 ```
 
@@ -160,16 +160,16 @@ chmod 0755 /usr/local/bin/amneziawg-go
 
 ### Step 2: Install the `os-amneziawg` Plugin Package
 
-Upload the pre-built package `os-amneziawg-3.1.0_5.pkg` to OPNsense:
+Upload the pre-built package `os-amneziawg-3.1.0_6.pkg` to OPNsense:
 ```bash
-scp work/pkg/os-amneziawg-3.1.0_5.pkg root@<OPNSENSE_IP>:/tmp/
+scp work/pkg/os-amneziawg-3.1.0_6.pkg root@<OPNSENSE_IP>:/tmp/
 ```
 
 Install via the FreeBSD package manager in the OPNsense terminal:
 ```sh
-env IGNORE_OSVERSION=yes pkg add -f /tmp/os-amneziawg-3.1.0_5.pkg
+env IGNORE_OSVERSION=yes pkg add -f /tmp/os-amneziawg-3.1.0_6.pkg
 ```
-> **Note**: The installation script automatically registers the plugin in the firmware registry (`register.php install os-amneziawg`), avoiding any "misconfigured" warnings in the Web UI.
+> **Note**: The installation script automatically registers the plugin in the firmware registry (`register.php install os-amneziawg`), avoiding any "misconfigured" warnings in the Web UI. On a brand-new installation with zero instances configured yet, `Reloading template OPNsense/Amneziawg: ERR` is expected OPNsense template-engine output (0 files rendered) and turns `OK` once your first instance is created.
 
 ---
 
@@ -194,7 +194,7 @@ configctl firmware reload
 ### 1. Enable the Global AmneziaWG Service
 1. Log in to the OPNsense Web UI.
 2. Navigate to **VPN -> AmneziaWG**.
-3. In the bottom **General Settings** section, check **Enable AmneziaWG**, then click **Apply**.
+3. In the bottom **General Settings** section, check **Enable**, then click **Apply**.
 
 ---
 
@@ -303,7 +303,8 @@ This is the most common first-time deployment issue. Check in the following orde
    ```
    - Ensure execute permission is set (`chmod 0755 /usr/local/bin/amneziawg-go`).
    - `file` must report a FreeBSD binary for your CPU (e.g. `ELF 64-bit LSB executable, x86-64, FreeBSD`). Forgetting `GOOS=freebsd` or picking the wrong `GOARCH` during cross-compilation causes startup failure (`Exec format error`).
-2. **Verify enable switches**: Make sure both **Enable AmneziaWG** (bottom General Settings) and the individual instance's **Enabled** checkbox are checked, then click **Apply**.
+   - Note that upstream `amneziawg-go --version` may still display `0.0.20250522` on AWG 3.1-capable builds; `configctl amneziawg health` checks actual AWG 3.1 UAPI markers (`awg31_capable: true`) rather than relying on the version string alone.
+2. **Verify enable switches**: Make sure both **Enable** (bottom General Settings) and the individual instance's **Enabled** checkbox are checked, then click **Apply**.
 3. **Check runtime sockets and logs**: Verify `awg0.sock` and `awg0.pid` exist under `/var/run/amneziawg/`, and inspect **VPN -> AmneziaWG -> Log File** for errors.
 
 ### Q2: Client connects but never completes a handshake (Status stays Offline / empty Handshake Age)?

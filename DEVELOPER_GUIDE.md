@@ -15,6 +15,7 @@ This guide is intended for maintainers and secondary developers contributing to 
   - [2. Standard Packaging on FreeBSD / OPNsense (`make package`)](#2-standard-packaging-on-freebsd--opnsense-make-package)
   - [3. Cross-Platform Packaging on Windows (`build_pkg.py`)](#3-cross-platform-packaging-on-windows-build_pkgpy)
   - [4. Development Live Mount Debugging (`make mount`)](#4-development-live-mount-debugging-make-mount)
+  - [5. Git Commit Hygiene (Anonymous Identity & UTC Timestamps)](#5-git-commit-hygiene-anonymous-identity--utc-timestamps)
 - [6. Security Standards & Validation Rules](#6-security-standards--validation-rules)
 
 ---
@@ -49,7 +50,7 @@ This guide is intended for maintainers and secondary developers contributing to 
 |  - Backend Script Cluster (/usr/local/opnsense/scripts/amneziawg/):                              |
 |    * awg-service-control.php: Instance lifecycle, incremental routes, CARP standby stop, status  |
 |    * awg_common.py: Shared UAPI socket client, in-process X25519 (cryptography/RFC 7748) & norms |
-|    * awg_uapi.py: Pure Python differential UAPI client (syncconf, set, showconf, health check)   |
+|    * awg_uapi.py: Pure Python differential UAPI client (syncconf, showconf, showhandshake, health) |
 |    * awg_show.py: Aggregates runtime UAPI metrics across instances into structured JSON           |
 |    * gen_keypair.py: In-process CSPRNG X25519 keypair, PSK, HPK & AWG 3.1 obfuscation generator  |
 |    * reresolve-dns.py: In-process UAPI DNS refresh for stale hostname endpoints                  |
@@ -304,7 +305,7 @@ make plist
 # 3. Generate package
 make package
 ```
-Output package: `/usr/plugins/net/amneziawg/work/pkg/os-amneziawg-3.1.0_5.pkg`.
+Output package: `/usr/plugins/net/amneziawg/work/pkg/os-amneziawg-3.1.0_6.pkg`.
 
 ---
 
@@ -316,8 +317,8 @@ A pure Python cross-platform builder `build_pkg.py` is included in the project r
   python build_pkg.py
   ```
 - **Outputs**:
-  - `work/pkg/os-amneziawg-3.1.0_5.pkg` (Zstandard format)
-  - `work/pkg/os-amneziawg-3.1.0_5.txz` (XZ format)
+  - `work/pkg/os-amneziawg-3.1.0_6.pkg` (Zstandard format)
+  - `work/pkg/os-amneziawg-3.1.0_6.txz` (XZ format)
 - **Automated Tests** (Isolated in temporary directories; never mutates `work/pkg/`):
   ```powershell
   python -m unittest discover -s tests -v
@@ -340,6 +341,41 @@ service configd restart
 
 # Unmount when finished
 make umount
+```
+
+---
+
+### 5. Git Commit Hygiene (Anonymous Identity & UTC Timestamps)
+To prevent leaking personal workstation identities or local timezone offsets in repository history, all commits and annotated release tags in this repository MUST use an anonymous identity (`user <user@email.com>`) and **UTC (`+0000`)** timestamps:
+
+**Linux / macOS (Bash / Zsh):**
+```bash
+UTC_NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+GIT_AUTHOR_NAME="user" GIT_AUTHOR_EMAIL="user@email.com" \
+GIT_COMMITTER_NAME="user" GIT_COMMITTER_EMAIL="user@email.com" \
+GIT_AUTHOR_DATE="$UTC_NOW" GIT_COMMITTER_DATE="$UTC_NOW" \
+  git commit -m "Your commit message"
+
+# Annotated release tag in UTC
+GIT_COMMITTER_NAME="user" GIT_COMMITTER_EMAIL="user@email.com" \
+GIT_COMMITTER_DATE="$UTC_NOW" \
+  git tag -a 3.1.0_6 -m "Release 3.1.0_6"
+```
+
+**Windows (PowerShell):**
+```powershell
+$utcNow = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+$env:GIT_AUTHOR_NAME="user";     $env:GIT_AUTHOR_EMAIL="user@email.com"
+$env:GIT_COMMITTER_NAME="user";  $env:GIT_COMMITTER_EMAIL="user@email.com"
+$env:GIT_AUTHOR_DATE=$utcNow;    $env:GIT_COMMITTER_DATE=$utcNow
+git commit -m "Your commit message"
+git tag -a 3.1.0_6 -m "Release 3.1.0_6"
+```
+
+Verify before pushing that every commit and tag carries `+0000` and no personal metadata:
+```bash
+git log -n 5 --format="%h | A:%ai | C:%ci | %an <%ae> | %s"
+git for-each-ref --format="%(refname:short) | %(taggerdate:iso8601) | %(taggername) %(taggeremail)" refs/tags
 ```
 
 ---

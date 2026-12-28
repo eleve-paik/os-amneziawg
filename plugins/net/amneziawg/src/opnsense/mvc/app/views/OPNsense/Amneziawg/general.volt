@@ -29,6 +29,31 @@
 <script>
     $( document ).ready(function() {
         const data_get_map = {'frm_general_settings':"/api/amneziawg/general/get"};
+        const AWG_FIELD_MAP = [
+            ['jc', 'Jc'],
+            ['jmin', 'Jmin'],
+            ['jmax', 'Jmax'],
+            ['s1', 'S1'],
+            ['s2', 'S2'],
+            ['s3', 'S3'],
+            ['s4', 'S4'],
+            ['h1', 'H1'],
+            ['h2', 'H2'],
+            ['h3', 'H3'],
+            ['h4', 'H4'],
+            ['i1', 'I1'],
+            ['i2', 'I2'],
+            ['i3', 'I3'],
+            ['i4', 'I4'],
+            ['i5', 'I5'],
+            ['header_protection_key', 'HeaderProtectionKey'],
+            ['content_padding_addition', 'ContentPaddingAddition'],
+            ['rekey_after_time', 'RekeyAfterTime'],
+            ['rekey_timeout', 'RekeyTimeout'],
+            ['reject_after_time', 'RejectAfterTime'],
+            ['keepalive_timeout', 'KeepaliveTimeout'],
+            ['max_handshake_attempts', 'MaxHandshakeAttempts']
+        ];
         let configbuilder_reference = null;
         let current_server_awg = {};
         mapDataToFormUI(data_get_map).done(function(data){
@@ -72,7 +97,7 @@
                 show_peer: {
                     filter: (cell) => !!cell.getData().privkey,
                     classname: "fa fa-fw fa-qrcode",
-                    title: "{{ lang._('Open in peer generator') }}",
+                    title: "{{ lang._('Peer generator') }}",
                     sequence: 1000,
                     method: function(event, cell) {
                         configbuilder_reference = cell.getData();
@@ -118,7 +143,7 @@
          * Move keypair, obfuscation, header protection key, and psk generation buttons inside forms
          */
         $("#control_label_server\\.pubkey").append($("#keygen_div").detach().show());
-        $("#keygen").click(function(){
+        $(document).on('click', '#keygen', function(){
             ajaxGet("/api/amneziawg/server/key_pair", {}, function(data, status){
                 if (data.status && data.status === 'ok') {
                     $("#server\\.pubkey").val(data.pubkey);
@@ -128,23 +153,11 @@
         });
 
         $("#control_label_server\\.jc").append($("#obfgen_div").detach().show());
-        $("#obfgen").click(function(){
+        $(document).on('click', '#obfgen', function(){
             ajaxGet("/api/amneziawg/server/obfuscation", {}, function(data, status){
                 if (data.status && data.status === 'ok') {
-                    const textFields = [
-                        'jc', 'jmin', 'jmax',
-                        's1', 's2', 's3', 's4',
-                        'h1', 'h2', 'h3', 'h4',
-                        'i1', 'i2', 'i3', 'i4', 'i5',
-                        'header_protection_key',
-                        'content_padding_addition',
-                        'rekey_after_time',
-                        'rekey_timeout',
-                        'reject_after_time',
-                        'keepalive_timeout',
-                        'max_handshake_attempts'
-                    ];
-                    textFields.forEach(function(f) {
+                    AWG_FIELD_MAP.forEach(function(pair) {
+                        const f = pair[0];
                         if (data[f] !== undefined) {
                             $("#server\\." + f).val(htmlDecode(data[f]));
                         }
@@ -159,7 +172,7 @@
         });
 
         $("#control_label_server\\.header_protection_key").append($("#hpkgen_div").detach().show());
-        $("#hpkgen").click(function(){
+        $(document).on('click', '#hpkgen', function(){
             ajaxGet("/api/amneziawg/server/hpk", {}, function(data, status){
                 if (data.status && data.status === 'ok') {
                     $("#server\\.header_protection_key").val(data.header_protection_key);
@@ -168,7 +181,7 @@
         });
 
         $("#control_label_client\\.psk").append($("#pskgen_div").detach().show());
-        $("#pskgen").click(function(){
+        $(document).on('click', '#pskgen', function(){
             ajaxGet("/api/amneziawg/client/psk", {}, function(data, status){
                 if (data.status && data.status === 'ok') {
                     $("#client\\.psk").val(data.psk);
@@ -202,33 +215,8 @@
                 rows.push('MTU = ' + data.mtu);
             }
 
-            const awgMap = [
-                ['jc', 'Jc'],
-                ['jmin', 'Jmin'],
-                ['jmax', 'Jmax'],
-                ['s1', 'S1'],
-                ['s2', 'S2'],
-                ['s3', 'S3'],
-                ['s4', 'S4'],
-                ['h1', 'H1'],
-                ['h2', 'H2'],
-                ['h3', 'H3'],
-                ['h4', 'H4'],
-                ['i1', 'I1'],
-                ['i2', 'I2'],
-                ['i3', 'I3'],
-                ['i4', 'I4'],
-                ['i5', 'I5'],
-                ['header_protection_key', 'HeaderProtectionKey'],
-                ['content_padding_addition', 'ContentPaddingAddition'],
-                ['rekey_after_time', 'RekeyAfterTime'],
-                ['rekey_timeout', 'RekeyTimeout'],
-                ['reject_after_time', 'RejectAfterTime'],
-                ['keepalive_timeout', 'KeepaliveTimeout'],
-                ['max_handshake_attempts', 'MaxHandshakeAttempts']
-            ];
             if (data.awg) {
-                awgMap.forEach(function(pair) {
+                AWG_FIELD_MAP.forEach(function(pair) {
                     const val = data.awg[pair[0]];
                     if (val !== undefined && val !== '') {
                         rows.push(pair[1] + ' = ' + htmlDecode(val));
@@ -380,8 +368,12 @@
                 }
             });
         });
-        $("#configbuilder\\.output").css('max-width', '100%');
-        $("#configbuilder\\.output").css('height', '280px');
+        $("#configbuilder\\.output").css({
+            'width': '100%',
+            'max-width': '100%',
+            'height': '280px',
+            'font-family': 'monospace'
+        });
         $("#configbuilder\\.output").on('input', function() {
             $("#configbuilder\\.qrcode").empty().qrcode($(this).val());
         });
@@ -454,6 +446,9 @@
         {
             configbuilder_reference = null;
             current_server_awg = {};
+            // Clear previous reference-mode values immediately so stale peer data never flashes
+            $("#configbuilder\\.name, #configbuilder\\.pubkey, #configbuilder\\.privkey, #configbuilder\\.address, #configbuilder\\.endpoint, #configbuilder\\.psk, #configbuilder\\.output").val("");
+            $("#configbuilder\\.qrcode").empty();
             configbuilder_set_reference_mode(false);
 
             mapDataToFormUI({'frm_config_builder':"/api/amneziawg/client/get_client_builder"}).done(function(data){

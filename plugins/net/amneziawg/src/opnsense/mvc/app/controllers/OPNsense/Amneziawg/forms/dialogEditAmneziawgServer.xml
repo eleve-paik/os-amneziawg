@@ -292,7 +292,7 @@
         <label>Reject After Time</label>
         <type>text</type>
         <advanced>true</advanced>
-        <help>Interval or range in seconds after which session keys expire (default 180, e.g. 170-210). Must exceed KeepaliveTimeout + RekeyTimeout.</help>
+        <help>Interval or range in seconds after which session keys expire (default 180, e.g. 170-210). Lower bound must exceed RekeyAfterTime upper bound + KeepaliveTimeout + RekeyTimeout.</help>
         <grid_view>
             <ignore>true</ignore>
         </grid_view>
@@ -335,7 +335,7 @@
         <id>server.i2</id>
         <label>Signature Packet I2</label>
         <type>text</type>
-        <help>Optional 2nd CPS packet sent before handshake. Supported tags: &lt;b 0x...&gt;, &lt;t&gt;, &lt;r N&gt;, &lt;rc N&gt;, &lt;rd N&gt;.</help>
+        <help>Optional 2nd CPS packet sent before handshake. Supported tags: &amp;lt;b 0x...&amp;gt;, &amp;lt;t&amp;gt;, &amp;lt;r N&amp;gt;, &amp;lt;rc N&amp;gt;, &amp;lt;rd N&amp;gt;.</help>
         <grid_view>
             <ignore>true</ignore>
         </grid_view>
@@ -344,7 +344,7 @@
         <id>server.i3</id>
         <label>Signature Packet I3</label>
         <type>text</type>
-        <help>Optional 3rd CPS packet sent before handshake. Supported tags: &lt;b 0x...&gt;, &lt;t&gt;, &lt;r N&gt;, &lt;rc N&gt;, &lt;rd N&gt;.</help>
+        <help>Optional 3rd CPS packet sent before handshake. Supported tags: &amp;lt;b 0x...&amp;gt;, &amp;lt;t&amp;gt;, &amp;lt;r N&amp;gt;, &amp;lt;rc N&amp;gt;, &amp;lt;rd N&amp;gt;.</help>
         <grid_view>
             <ignore>true</ignore>
         </grid_view>
@@ -353,7 +353,7 @@
         <id>server.i4</id>
         <label>Signature Packet I4</label>
         <type>text</type>
-        <help>Optional 4th CPS packet sent before handshake. Supported tags: &lt;b 0x...&gt;, &lt;t&gt;, &lt;r N&gt;, &lt;rc N&gt;, &lt;rd N&gt;.</help>
+        <help>Optional 4th CPS packet sent before handshake. Supported tags: &amp;lt;b 0x...&amp;gt;, &amp;lt;t&amp;gt;, &amp;lt;r N&amp;gt;, &amp;lt;rc N&amp;gt;, &amp;lt;rd N&amp;gt;.</help>
         <grid_view>
             <ignore>true</ignore>
         </grid_view>
@@ -362,7 +362,7 @@
         <id>server.i5</id>
         <label>Signature Packet I5</label>
         <type>text</type>
-        <help>Optional 5th CPS packet sent before handshake. Supported tags: &lt;b 0x...&gt;, &lt;t&gt;, &lt;r N&gt;, &lt;rc N&gt;, &lt;rd N&gt;.</help>
+        <help>Optional 5th CPS packet sent before handshake. Supported tags: &amp;lt;b 0x...&amp;gt;, &amp;lt;t&amp;gt;, &amp;lt;r N&amp;gt;, &amp;lt;rc N&amp;gt;, &amp;lt;rd N&amp;gt;.</help>
         <grid_view>
             <ignore>true</ignore>
         </grid_view>
